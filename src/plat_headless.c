@@ -280,6 +280,22 @@ const char *plat_describe(void)
     return "OSMesa (headless)";
 }
 
+/* OSMesa's own: RGBA, a 16-bit depth buffer (no choice: -colour is ignored). */
+int plat_mode_colours(int width, int height)
+{
+    DGK_UNUSED(width);
+    DGK_UNUSED(height);
+    return 0;
+}
+
+void plat_screen_bits(int *colour, int *depth)
+{
+    GLint z = 0;
+    glGetIntegerv(GL_DEPTH_BITS, &z);
+    *colour = 32;
+    *depth = (int)z;
+}
+
 int plat_modes(int (*wh)[2], int max)
 {
     static const int sizes[3][2] = { { 512, 384 }, { 640, 480 }, { 800, 600 } };

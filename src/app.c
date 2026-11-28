@@ -20,7 +20,7 @@
 dgk_app_state dgk_app;
 
 static struct {
-    int width, height, vsync, frames, test, sound, nodraw, noexit;
+    int width, height, vsync, frames, test, sound, nodraw, noexit, colour;
     int nshots;
     struct { uint32_t frame; char name[16]; } shots[MAX_SHOTS];
 } opt;
@@ -55,12 +55,15 @@ static void parse(int argc, char **argv)
     opt.height = 480;
     opt.vsync = 1;
     opt.sound = 1;
+    opt.colour = 0;
     for (i = 1; i < argc; i++) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
         if (!strcmp(a, "-mode") && v && sscanf(v, "%dx%d", &opt.width, &opt.height) == 2)
             i++;
         else if (!strcmp(a, "-novsync"))
             opt.vsync = 0;
+        else if (!strcmp(a, "-colour") && v && (atoi(v) == 16 || atoi(v) == 32))
+            opt.colour = atoi(argv[++i]);
         else if (!strcmp(a, "-frames") && v)
             opt.frames = atoi(argv[++i]);
         else if (!strcmp(a, "-fixed"))
@@ -103,6 +106,11 @@ void dgk_service_if_due(void)
 int dgk_app_modes(int (*wh)[2], int max)
 {
     return plat_modes(wh, max);
+}
+
+int dgk_app_mode_colours(int width, int height)
+{
+    return plat_mode_colours(width, height);
 }
 
 void dgk_app_vsync(int on)
@@ -237,6 +245,7 @@ int dgk_app_run(const dgk_app_desc *d, void *u, int argc, char **argv)
     c.height = opt.height;
     c.vsync = opt.vsync;
     c.sound = opt.sound;
+    c.colour_bits = opt.colour;
     dgk_app.sound = opt.sound;
     c.audio_rate = 22050;
     dgk_mix_init(c.audio_rate);
@@ -245,6 +254,13 @@ int dgk_app_run(const dgk_app_desc *d, void *u, int argc, char **argv)
         return opt.test ? dgk_test_end() : 1;
     }
     dgk_log("FW-START %dx%d %s", dgk_app.width, dgk_app.height, plat_describe());
+    plat_screen_bits(&dgk_app.colour_bits, &dgk_app.depth_bits);
+    /* (on a line of its own: FW-START's shape is read by Echoes' tools) */
+    if (opt.colour && opt.colour != dgk_app.colour_bits)
+        dgk_log("FW-SCREEN %d-bit colour, %d-bit depth (%d-bit asked: the closest the screen has)",
+                dgk_app.colour_bits, dgk_app.depth_bits, opt.colour);
+    else
+        dgk_log("FW-SCREEN %d-bit colour, %d-bit depth", dgk_app.colour_bits, dgk_app.depth_bits);
     dgk_app.mouse_present = plat_mouse_present();
     dgk_app.mouse_x = dgk_app.width / 2;
     dgk_app.mouse_y = dgk_app.height / 2;

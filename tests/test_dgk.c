@@ -52,9 +52,10 @@ static plat_event ev(int type, int key, int value, const char *name)
     return e;
 }
 
+static int asked_colour;                    /* plat_config's colour_bits at the last open */
 int plat_open(const plat_config *c, int *width, int *height)
 {
-    DGK_UNUSED(c);
+    asked_colour = c->colour_bits;
     *width = W;
     *height = H;
     return 0;
@@ -86,6 +87,8 @@ void plat_audio_lock(void) {}
 void plat_audio_unlock(void) {}
 const char *plat_describe(void) { return "fake"; }
 int plat_modes(int (*wh)[2], int max) { DGK_UNUSED(wh); DGK_UNUSED(max); return 0; }
+int plat_mode_colours(int width, int height) { return width == W && height == H ? DGK_COLOUR_16 | DGK_COLOUR_32 : 0; }
+void plat_screen_bits(int *colour, int *depth) { *colour = asked_colour == 32 ? 32 : 16; *depth = asked_colour == 32 ? 24 : 16; }
 void plat_vsync(int on) { DGK_UNUSED(on); }
 int plat_mouse_present(void) { return 0; }
 void plat_mouse_relative(int on) { relative_calls++; last_relative = on; }
@@ -143,6 +146,11 @@ static void loop_input(void)
 
     CHECK(dgk_app_run(&d, NULL, 4, argv) == 0, "dgk_app_run failed");
     CHECK(dgk_app.ticks == 12, "%lu ticks", (unsigned long)dgk_app.ticks);
+    CHECK(asked_colour == 0 && dgk_app.colour_bits == 16 && dgk_app.depth_bits == 16,
+          "unasked, the platform's own depth: asked %d, got %d/%d", asked_colour, dgk_app.colour_bits,
+          dgk_app.depth_bits);
+    CHECK(dgk_app_mode_colours(W, H) == (DGK_COLOUR_16 | DGK_COLOUR_32) && dgk_app_mode_colours(1, 1) == 0,
+          "the depths on offer at a size");
 
     CHECK(seen[0].mouse_present && seen[0].mouse_x == 105 && seen[0].mouse_y == 50,
           "tick 0: present %d at %d,%d", seen[0].mouse_present, seen[0].mouse_x, seen[0].mouse_y);
@@ -165,6 +173,20 @@ static void loop_input(void)
           "tick 9: clamped to %d,%d, motion %d,%d", seen[9].mouse_x, seen[9].mouse_y, seen[9].mouse_dx,
           seen[9].mouse_dy);
     CHECK(seen[10].text[0] == 0, "tick 10: text '%s' after text input ended", seen[10].text);
+}
+
+/* -colour 32: the platform is asked for it, and dgk_app says what the screen got. */
+static void colour(void)
+{
+    char *argv[] = { (char *)"test", (char *)"-fixed", (char *)"-frames", (char *)"1", (char *)"-colour",
+                     (char *)"32", NULL };
+    dgk_app_desc d;
+    memset(&d, 0, sizeof d);
+    d.title = "test_dgk";
+    d.tick = tick;
+    CHECK(dgk_app_run(&d, NULL, 6, argv) == 0, "dgk_app_run -colour 32 failed");
+    CHECK(asked_colour == 32 && dgk_app.colour_bits == 32 && dgk_app.depth_bits == 24,
+          "-colour 32: asked %d, got %d/%d", asked_colour, dgk_app.colour_bits, dgk_app.depth_bits);
 }
 
 static void vectors(void)
@@ -320,6 +342,7 @@ static void network(void)
 int main(void)
 {
     loop_input();
+    colour();
     vectors();
     music();
     paths();

@@ -6,6 +6,8 @@
  *
  * Command line (all targets):
  *   -mode WxH       window / screen size (default 640x480)
+ *   -colour 16|32   the screen's colour depth, 32 with a 24-bit depth buffer (default: the platform's own,
+ *                   on DOS DOS-GL's 16-bit with Z16); a card without it gives its closest (dgk_app.colour_bits)
  *   -novsync        swaps do not wait for the retrace
  *   -frames N       quit after N frames
  *   -fixed          one tick per frame (deterministic frames for tests)
@@ -79,6 +81,7 @@ typedef struct dgk_app_desc {
 
 typedef struct dgk_app_state {
     int width, height;                    /* drawing size in pixels */
+    int colour_bits, depth_bits;          /* what the screen got: 16 or 32 (24-bit colour counts as 32); Z bits */
     uint32_t frame, ticks;                /* frames drawn, ticks run */
     uint8_t key_down[DGK_KEY_MAX];        /* held */
     uint8_t key_pressed[DGK_KEY_MAX];     /* went down since the last tick */
@@ -109,6 +112,10 @@ int  dgk_app_run(const dgk_app_desc *d, void *u, int argc, char **argv);
 void dgk_app_bench_start(const char *test, int warmup_frames);
 void dgk_app_bench_stop(const char *status, const char *notes);
 int  dgk_app_modes(int (*wh)[2], int max);   /* screen sizes on offer (DOS: DOS-GL's), smallest first */
+enum { DGK_COLOUR_16 = 1, DGK_COLOUR_32 = 2 };
+/* The colour depths on offer at a size, DGK_COLOUR_* (DOS: those DOS-GL lists there); 0 where the game has no
+ * choice (a desktop's or OSMesa's own depth): -colour asks, the platform decides. */
+int  dgk_app_mode_colours(int width, int height);
 void dgk_app_vsync(int on);
 /* Relative mode: the pointer is hidden and held, and only motion counts
  * (mouse-look, flight). Off: the pointer moves freely (menus, maps). */

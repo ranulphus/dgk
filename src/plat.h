@@ -8,6 +8,7 @@
 typedef struct plat_config {
     const char *title;
     int width, height, vsync, sound;
+    int colour_bits;                        /* 16 or 32 (-colour); 0: the platform's own */
     uint32_t audio_rate;
 } plat_config;
 
@@ -42,6 +43,8 @@ void     plat_audio_lock(void);
 void     plat_audio_unlock(void);
 const char *plat_describe(void);            /* renderer and drivers, for the log */
 int      plat_modes(int (*wh)[2], int max);  /* the screen sizes on offer, smallest first */
+int      plat_mode_colours(int width, int height);   /* DGK_COLOUR_* on offer at that size; 0: not the game's */
+void     plat_screen_bits(int *colour, int *depth);  /* what the open screen got (colour 16 or 32) */
 void     plat_vsync(int on);
 int      plat_mouse_present(void);
 void     plat_mouse_relative(int on);

@@ -84,7 +84,20 @@ int plat_open(const plat_config *c, int *width, int *height)
         }
         dgk_log("FW-WARN no audio: %s", SDL_GetError());
     }
-    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 16);
+    /* The colour depth as asked (-colour): 32 with a 24-bit depth buffer; 16 as DOS-GL's own (5/6/5, Z16).
+     * Unasked, only Z16, the platform's colour: on DOS DOS-GL's 16-bit (RetroGPU 69ff125), as before. */
+    if (c->colour_bits == 32) {
+        SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8);
+        SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8);
+        SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
+        SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
+    } else if (c->colour_bits == 16) {
+        SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 5);
+        SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 6);
+        SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 5);
+        SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 16);
+    } else
+        SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 16);
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
     window = SDL_CreateWindow(c->title, c->width, c->height, SDL_WINDOW_OPENGL);
     if (!window) {
@@ -320,7 +333,7 @@ int plat_modes(int (*wh)[2], int max)
 {
     int n = 0, i, j, count = 0;
 #ifdef DGK_DOS
-    DGLMode modes[32];
+    DGLMode modes[64];                               /* (each size once at each colour depth since RetroGPU 69ff125) */
     count = dglEnumModes(modes, (int)DGK_ARRAY_LEN(modes));
     for (i = 0; i < count && n < max; i++) {
         if (modes[i].max_depth_bits < 16 || !modes[i].can_double_buffer)
@@ -360,6 +373,37 @@ int plat_modes(int (*wh)[2], int max)
 void plat_vsync(int on)
 {
     SDL_GL_SetSwapInterval(on ? 1 : 0);
+}
+
+/* On DOS the depths DOS-GL lists at the size, with a Z buffer and a back buffer as plat_modes keeps them; off
+ * DOS none: the desktop's depth is the desktop's. */
+int plat_mode_colours(int width, int height)
+{
+    int mask = 0;
+#ifdef DGK_DOS
+    DGLMode modes[64];
+    int i, count = dglEnumModes(modes, (int)DGK_ARRAY_LEN(modes));
+    for (i = 0; i < count; i++)
+        if (modes[i].width == width && modes[i].height == height && modes[i].max_depth_bits >= 16 &&
+            modes[i].can_double_buffer)
+            mask |= modes[i].color_bits == 32 ? DGK_COLOUR_32 : modes[i].color_bits <= 16 ? DGK_COLOUR_16 : 0;
+#else
+    DGK_UNUSED(width);
+    DGK_UNUSED(height);
+#endif
+    return mask;
+}
+
+/* What the context got, as GL reports it (DOS-GL gives the closest a card has). */
+void plat_screen_bits(int *colour, int *depth)
+{
+    GLint r = 0, g = 0, b = 0, z = 0;
+    glGetIntegerv(GL_RED_BITS, &r);
+    glGetIntegerv(GL_GREEN_BITS, &g);
+    glGetIntegerv(GL_BLUE_BITS, &b);
+    glGetIntegerv(GL_DEPTH_BITS, &z);
+    *colour = r + g + b > 16 ? 32 : 16;
+    *depth = (int)z;
 }
 
 int plat_mouse_present(void)
