@@ -13,6 +13,16 @@ void dgk_path_dir(int kind, const char *dir)
         dirs[kind] = dir && *dir ? dir : ".";
 }
 
+const char *dgk_out_dir(void)
+{
+#ifdef DGK_DOS
+    const char *e = getenv("HX_OUT");
+    return e && *e ? e : "C:\\OUT";
+#else
+    return "out";
+#endif
+}
+
 const char *dgk_path(int kind, const char *name)
 {
     char *p;

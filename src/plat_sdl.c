@@ -3,6 +3,7 @@
 #include "plat.h"
 #include "dgk/app.h"
 #include "dgk/log.h"
+#include "dgk/path.h"
 #include "dgk/mix.h"
 #include <SDL3/SDL.h>
 #include <GL/gl.h>
@@ -281,7 +282,7 @@ int plat_snapshot(const char *name)
 {
     char path[80];
 #ifdef DGK_DOS
-    snprintf(path, sizeof path, "C:\\OUT\\%s.PPM", name);
+    snprintf(path, sizeof path, "%s\\%s.PPM", dgk_out_dir(), name);   /* (HX_OUT, else C:\\OUT: dgk/path.h) */
     return dglSnapshot(path);
 #else
     int w = 0, h = 0, y;

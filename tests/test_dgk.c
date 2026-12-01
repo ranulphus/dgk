@@ -288,6 +288,7 @@ static void paths(void)
     CHECK(!strcmp(dgk_path(DGK_USER, "CAREER.DAT"), "/tmp/x/career.dat"), "user: %s", dgk_path(DGK_USER, "CAREER.DAT"));
     dgk_path_dir(DGK_DATA, NULL);
     dgk_path_dir(DGK_USER, NULL);
+    CHECK(!strcmp(dgk_out_dir(), "out"), "the host's out directory: %s", dgk_out_dir());
 }
 
 /* The network (dgk/net.h) on the host, loopback only: no LAN needed, a second or less. */

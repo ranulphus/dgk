@@ -2,6 +2,7 @@
 #include "dgk/bench.h"
 #include "dgk/app.h"
 #include "dgk/log.h"
+#include "dgk/path.h"
 #include <GL/gl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,12 +19,15 @@ static uint64_t total_us;
 
 static void emit(const char *line)
 {
+    char path[96];
+    FILE *f;
+    /* (dgk_out_dir: HX_OUT where the harness names another drive than C:, the owner's on some PCs) */
 #ifdef DGK_DOS
-    const char *path = "C:\\OUT\\RESULTS.TXT";
+    snprintf(path, sizeof path, "%s\\RESULTS.TXT", dgk_out_dir());
 #else
-    const char *path = "out/RESULTS.TXT";
+    snprintf(path, sizeof path, "%s/RESULTS.TXT", dgk_out_dir());
 #endif
-    FILE *f = fopen(path, "a");
+    f = fopen(path, "a");
     if (f) {
         fprintf(f, "%s\n", line);
         fclose(f);
