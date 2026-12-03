@@ -52,10 +52,11 @@ static plat_event ev(int type, int key, int value, const char *name)
     return e;
 }
 
-static int asked_colour;                    /* plat_config's colour_bits at the last open */
+static int asked_colour, asked_stencil;     /* plat_config's colour_bits and stencil_bits at the last open */
 int plat_open(const plat_config *c, int *width, int *height)
 {
     asked_colour = c->colour_bits;
+    asked_stencil = c->stencil_bits;
     *width = W;
     *height = H;
     return 0;
@@ -88,7 +89,12 @@ void plat_audio_unlock(void) {}
 const char *plat_describe(void) { return "fake"; }
 int plat_modes(int (*wh)[2], int max) { DGK_UNUSED(wh); DGK_UNUSED(max); return 0; }
 int plat_mode_colours(int width, int height) { return width == W && height == H ? DGK_COLOUR_16 | DGK_COLOUR_32 : 0; }
-void plat_screen_bits(int *colour, int *depth) { *colour = asked_colour == 32 ? 32 : 16; *depth = asked_colour == 32 ? 24 : 16; }
+void plat_screen_bits(int *colour, int *depth, int *stencil)
+{
+    *colour = asked_colour == 32 ? 32 : 16;
+    *depth = asked_colour == 32 ? 24 : 16;
+    *stencil = asked_colour == 32 ? asked_stencil : 0;   /* (as DOS-GL's cards: a stencil at 32-bit only) */
+}
 void plat_vsync(int on) { DGK_UNUSED(on); }
 int plat_mouse_present(void) { return 0; }
 void plat_mouse_relative(int on) { relative_calls++; last_relative = on; }
@@ -187,6 +193,14 @@ static void colour(void)
     CHECK(dgk_app_run(&d, NULL, 6, argv) == 0, "dgk_app_run -colour 32 failed");
     CHECK(asked_colour == 32 && dgk_app.colour_bits == 32 && dgk_app.depth_bits == 24,
           "-colour 32: asked %d, got %d/%d", asked_colour, dgk_app.colour_bits, dgk_app.depth_bits);
+    CHECK(asked_stencil == 0 && dgk_app.stencil_bits == 0, "no stencil unasked: %d", dgk_app.stencil_bits);
+    {
+        char *argv2[] = { (char *)"test", (char *)"-fixed", (char *)"-frames", (char *)"1", (char *)"-colour",
+                          (char *)"32", (char *)"-stencil", (char *)"8", NULL };
+        CHECK(dgk_app_run(&d, NULL, 8, argv2) == 0, "dgk_app_run -stencil 8 failed");
+        CHECK(asked_stencil == 8 && dgk_app.stencil_bits == 8, "-stencil 8: asked %d, got %d", asked_stencil,
+              dgk_app.stencil_bits);
+    }
 }
 
 static void vectors(void)

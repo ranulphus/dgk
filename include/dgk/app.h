@@ -8,6 +8,8 @@
  *   -mode WxH       window / screen size (default 640x480)
  *   -colour 16|32   the screen's colour depth, 32 with a 24-bit depth buffer (default: the platform's own,
  *                   on DOS DOS-GL's 16-bit with Z16); a card without it gives its closest (dgk_app.colour_bits)
+ *   -stencil 8      a stencil buffer of 8 bits (default none); DOS-GL's cards have one at 32-bit colour, not at
+ *                   16 (dgk_app.stencil_bits says what the screen got)
  *   -novsync        swaps do not wait for the retrace
  *   -frames N       quit after N frames
  *   -fixed          one tick per frame (deterministic frames for tests)
@@ -82,6 +84,7 @@ typedef struct dgk_app_desc {
 typedef struct dgk_app_state {
     int width, height;                    /* drawing size in pixels */
     int colour_bits, depth_bits;          /* what the screen got: 16 or 32 (24-bit colour counts as 32); Z bits */
+    int stencil_bits;                     /* the stencil buffer's bits (0: none) */
     uint32_t frame, ticks;                /* frames drawn, ticks run */
     uint8_t key_down[DGK_KEY_MAX];        /* held */
     uint8_t key_pressed[DGK_KEY_MAX];     /* went down since the last tick */

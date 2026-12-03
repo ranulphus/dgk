@@ -99,6 +99,8 @@ int plat_open(const plat_config *c, int *width, int *height)
         SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 16);
     } else
         SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 16);
+    if (c->stencil_bits)                             /* (DOS-GL: Z24 with 8 stencil bits at 32-bit colour) */
+        SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, c->stencil_bits);
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
     window = SDL_CreateWindow(c->title, c->width, c->height, SDL_WINDOW_OPENGL);
     if (!window) {
@@ -396,15 +398,17 @@ int plat_mode_colours(int width, int height)
 }
 
 /* What the context got, as GL reports it (DOS-GL gives the closest a card has). */
-void plat_screen_bits(int *colour, int *depth)
+void plat_screen_bits(int *colour, int *depth, int *stencil)
 {
-    GLint r = 0, g = 0, b = 0, z = 0;
+    GLint r = 0, g = 0, b = 0, z = 0, s = 0;
     glGetIntegerv(GL_RED_BITS, &r);
     glGetIntegerv(GL_GREEN_BITS, &g);
     glGetIntegerv(GL_BLUE_BITS, &b);
     glGetIntegerv(GL_DEPTH_BITS, &z);
+    glGetIntegerv(GL_STENCIL_BITS, &s);
     *colour = r + g + b > 16 ? 32 : 16;
     *depth = (int)z;
+    *stencil = (int)s;
 }
 
 int plat_mouse_present(void)

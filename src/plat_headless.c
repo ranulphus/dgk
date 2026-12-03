@@ -65,7 +65,7 @@ int plat_open(const plat_config *c, int *width, int *height)
     w = c->width;
     h = c->height;
     audio_rate = c->audio_rate;
-    ctx = OSMesaCreateContextExt(OSMESA_RGBA, 16, 0, 0, NULL);
+    ctx = OSMesaCreateContextExt(OSMESA_RGBA, 16, c->stencil_bits ? 8 : 0, 0, NULL);   /* (-stencil 8: one) */
     buffer = (unsigned char *)malloc((size_t)w * h * 4);
     if (!ctx || !buffer || !OSMesaMakeCurrent(ctx, buffer, GL_UNSIGNED_BYTE, w, h)) {
         dgk_log("FW-ERROR OSMesa %dx%d", w, h);
@@ -288,12 +288,14 @@ int plat_mode_colours(int width, int height)
     return 0;
 }
 
-void plat_screen_bits(int *colour, int *depth)
+void plat_screen_bits(int *colour, int *depth, int *stencil)
 {
-    GLint z = 0;
+    GLint z = 0, s = 0;
     glGetIntegerv(GL_DEPTH_BITS, &z);
+    glGetIntegerv(GL_STENCIL_BITS, &s);
     *colour = 32;
     *depth = (int)z;
+    *stencil = (int)s;
 }
 
 int plat_modes(int (*wh)[2], int max)
