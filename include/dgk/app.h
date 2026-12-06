@@ -10,6 +10,8 @@
  *                   on DOS DOS-GL's 16-bit with Z16); a card without it gives its closest (dgk_app.colour_bits)
  *   -stencil 8      a stencil buffer of 8 bits (default none); DOS-GL's cards have one at 32-bit colour, not at
  *                   16 (dgk_app.stencil_bits says what the screen got)
+ *   -samples 2|4    multisampling, its samples a pixel (default none): DOS-GL's X1650 at 32-bit colour, its
+ *                   7600 GT at 16 or 32 (dgk_app.samples says what the screen got; 0 where none)
  *   -novsync        swaps do not wait for the retrace
  *   -frames N       quit after N frames
  *   -fixed          one tick per frame (deterministic frames for tests)
@@ -85,6 +87,7 @@ typedef struct dgk_app_state {
     int width, height;                    /* drawing size in pixels */
     int colour_bits, depth_bits;          /* what the screen got: 16 or 32 (24-bit colour counts as 32); Z bits */
     int stencil_bits;                     /* the stencil buffer's bits (0: none) */
+    int samples;                          /* multisampling's samples a pixel (0: none) */
     uint32_t frame, ticks;                /* frames drawn, ticks run */
     uint8_t key_down[DGK_KEY_MAX];        /* held */
     uint8_t key_pressed[DGK_KEY_MAX];     /* went down since the last tick */

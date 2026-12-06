@@ -52,11 +52,12 @@ static plat_event ev(int type, int key, int value, const char *name)
     return e;
 }
 
-static int asked_colour, asked_stencil;     /* plat_config's colour_bits and stencil_bits at the last open */
+static int asked_colour, asked_stencil, asked_samples;   /* plat_config's at the last open */
 int plat_open(const plat_config *c, int *width, int *height)
 {
     asked_colour = c->colour_bits;
     asked_stencil = c->stencil_bits;
+    asked_samples = c->samples;
     *width = W;
     *height = H;
     return 0;
@@ -95,6 +96,7 @@ void plat_screen_bits(int *colour, int *depth, int *stencil)
     *depth = asked_colour == 32 ? 24 : 16;
     *stencil = asked_colour == 32 ? asked_stencil : 0;   /* (as DOS-GL's cards: a stencil at 32-bit only) */
 }
+int plat_screen_samples(void) { return asked_colour == 32 ? asked_samples : 0; }   /* (as the X1650: 32-bit only) */
 void plat_vsync(int on) { DGK_UNUSED(on); }
 int plat_mouse_present(void) { return 0; }
 void plat_mouse_relative(int on) { relative_calls++; last_relative = on; }
@@ -200,6 +202,19 @@ static void colour(void)
         CHECK(dgk_app_run(&d, NULL, 8, argv2) == 0, "dgk_app_run -stencil 8 failed");
         CHECK(asked_stencil == 8 && dgk_app.stencil_bits == 8, "-stencil 8: asked %d, got %d", asked_stencil,
               dgk_app.stencil_bits);
+        CHECK(asked_samples == 0 && dgk_app.samples == 0, "no multisampling unasked: %d", dgk_app.samples);
+    }
+    {
+        char *argv3[] = { (char *)"test", (char *)"-fixed", (char *)"-frames", (char *)"1", (char *)"-colour",
+                          (char *)"32", (char *)"-samples", (char *)"4", NULL };
+        char *argv4[] = { (char *)"test", (char *)"-fixed", (char *)"-frames", (char *)"1", (char *)"-samples",
+                          (char *)"4", NULL };
+        CHECK(dgk_app_run(&d, NULL, 8, argv3) == 0, "dgk_app_run -samples 4 failed");
+        CHECK(asked_samples == 4 && dgk_app.samples == 4, "-samples 4 at 32-bit: asked %d, got %d", asked_samples,
+              dgk_app.samples);
+        CHECK(dgk_app_run(&d, NULL, 6, argv4) == 0, "dgk_app_run -samples 4 at 16-bit failed");
+        CHECK(asked_samples == 4 && dgk_app.samples == 0, "-samples 4 at 16-bit: the closest, none: %d",
+              dgk_app.samples);
     }
 }
 

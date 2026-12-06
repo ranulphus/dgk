@@ -20,7 +20,7 @@
 dgk_app_state dgk_app;
 
 static struct {
-    int width, height, vsync, frames, test, sound, nodraw, noexit, colour, stencil;
+    int width, height, vsync, frames, test, sound, nodraw, noexit, colour, stencil, samples;
     int nshots;
     struct { uint32_t frame; char name[16]; } shots[MAX_SHOTS];
 } opt;
@@ -57,6 +57,7 @@ static void parse(int argc, char **argv)
     opt.sound = 1;
     opt.colour = 0;
     opt.stencil = 0;
+    opt.samples = 0;
     for (i = 1; i < argc; i++) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
         if (!strcmp(a, "-mode") && v && sscanf(v, "%dx%d", &opt.width, &opt.height) == 2)
@@ -67,6 +68,8 @@ static void parse(int argc, char **argv)
             opt.colour = atoi(argv[++i]);
         else if (!strcmp(a, "-stencil") && v && (atoi(v) == 0 || atoi(v) == 8))
             opt.stencil = atoi(argv[++i]);
+        else if (!strcmp(a, "-samples") && v && (atoi(v) == 0 || atoi(v) == 2 || atoi(v) == 4))
+            opt.samples = atoi(argv[++i]);
         else if (!strcmp(a, "-frames") && v)
             opt.frames = atoi(argv[++i]);
         else if (!strcmp(a, "-fixed"))
@@ -250,6 +253,7 @@ int dgk_app_run(const dgk_app_desc *d, void *u, int argc, char **argv)
     c.sound = opt.sound;
     c.colour_bits = opt.colour;
     c.stencil_bits = opt.stencil;
+    c.samples = opt.samples;
     dgk_app.sound = opt.sound;
     c.audio_rate = 22050;
     dgk_mix_init(c.audio_rate);
@@ -259,15 +263,23 @@ int dgk_app_run(const dgk_app_desc *d, void *u, int argc, char **argv)
     }
     dgk_log("FW-START %dx%d %s", dgk_app.width, dgk_app.height, plat_describe());
     plat_screen_bits(&dgk_app.colour_bits, &dgk_app.depth_bits, &dgk_app.stencil_bits);
+    dgk_app.samples = plat_screen_samples();
     {
         /* (on a line of its own: FW-START's shape is read by Echoes' tools) */
-        char st[24] = "", note[64] = "";
+        char st[24] = "", ms[32] = "", note[80] = "", want[24] = "";
         if (dgk_app.stencil_bits || opt.stencil)
             snprintf(st, sizeof st, ", %d-bit stencil", dgk_app.stencil_bits);
-        if ((opt.colour && opt.colour != dgk_app.colour_bits) || (opt.stencil && !dgk_app.stencil_bits))
-            snprintf(note, sizeof note, " (%d-bit%s asked: the closest the screen has)",
-                     opt.colour ? opt.colour : dgk_app.colour_bits, opt.stencil ? ", a stencil" : "");
-        dgk_log("FW-SCREEN %d-bit colour, %d-bit depth%s%s", dgk_app.colour_bits, dgk_app.depth_bits, st, note);
+        if (dgk_app.samples)
+            snprintf(ms, sizeof ms, ", %dx multisampling", dgk_app.samples);
+        else if (opt.samples)
+            snprintf(ms, sizeof ms, ", no multisampling");
+        if (opt.samples && opt.samples != dgk_app.samples)
+            snprintf(want, sizeof want, ", %dx multisampling", opt.samples);
+        if ((opt.colour && opt.colour != dgk_app.colour_bits) || (opt.stencil && !dgk_app.stencil_bits) || want[0])
+            snprintf(note, sizeof note, " (%d-bit%s%s asked: the closest the screen has)",
+                     opt.colour ? opt.colour : dgk_app.colour_bits, opt.stencil ? ", a stencil" : "", want);
+        dgk_log("FW-SCREEN %d-bit colour, %d-bit depth%s%s%s", dgk_app.colour_bits, dgk_app.depth_bits, st, ms,
+                note);
     }
     dgk_app.mouse_present = plat_mouse_present();
     dgk_app.mouse_x = dgk_app.width / 2;

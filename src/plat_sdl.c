@@ -101,6 +101,10 @@ int plat_open(const plat_config *c, int *width, int *height)
         SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 16);
     if (c->stencil_bits)                             /* (DOS-GL: Z24 with 8 stencil bits at 32-bit colour) */
         SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, c->stencil_bits);
+    if (c->samples) {                                /* (DOS-GL gives the closest a card has, and says so) */
+        SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 1);
+        SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, c->samples);
+    }
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
     window = SDL_CreateWindow(c->title, c->width, c->height, SDL_WINDOW_OPENGL);
     if (!window) {
@@ -108,6 +112,15 @@ int plat_open(const plat_config *c, int *width, int *height)
         return -1;
     }
     context = SDL_GL_CreateContext(window);
+    if (!context && c->samples) {
+        /* A desktop GL with no such multisampling refuses the context: none, then. */
+        dgk_log("FW-WARN %dx multisampling refused (%s): none", c->samples, SDL_GetError());
+        SDL_DestroyWindow(window);
+        SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 0);
+        SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 0);
+        window = SDL_CreateWindow(c->title, c->width, c->height, SDL_WINDOW_OPENGL);
+        context = window ? SDL_GL_CreateContext(window) : NULL;
+    }
     if (!context) {
         dgk_log("FW-ERROR OpenGL: %s", SDL_GetError());
         return -1;
@@ -409,6 +422,16 @@ void plat_screen_bits(int *colour, int *depth, int *stencil)
     *colour = r + g + b > 16 ? 32 : 16;
     *depth = (int)z;
     *stencil = (int)s;
+}
+
+#ifndef GL_SAMPLES
+#define GL_SAMPLES 0x80A9                            /* (GL 1.3 / ARB_multisample) */
+#endif
+int plat_screen_samples(void)
+{
+    GLint n = 0;
+    glGetIntegerv(GL_SAMPLES, &n);
+    return n > 1 ? (int)n : 0;
 }
 
 int plat_mouse_present(void)

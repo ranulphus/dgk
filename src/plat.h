@@ -10,6 +10,7 @@ typedef struct plat_config {
     int width, height, vsync, sound;
     int colour_bits;                        /* 16 or 32 (-colour); 0: the platform's own */
     int stencil_bits;                       /* 8 (-stencil 8); 0: none asked */
+    int samples;                            /* 2 or 4 (-samples); 0: no multisampling asked */
     uint32_t audio_rate;
 } plat_config;
 
@@ -47,6 +48,7 @@ int      plat_modes(int (*wh)[2], int max);  /* the screen sizes on offer, small
 int      plat_mode_colours(int width, int height);   /* DGK_COLOUR_* on offer at that size; 0: not the game's */
 /* What the open screen got: colour 16 or 32, the depth buffer's and the stencil buffer's bits. */
 void     plat_screen_bits(int *colour, int *depth, int *stencil);
+int      plat_screen_samples(void);         /* multisampling's samples a pixel the screen got (0: none) */
 void     plat_vsync(int on);
 int      plat_mouse_present(void);
 void     plat_mouse_relative(int on);

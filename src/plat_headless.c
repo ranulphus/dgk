@@ -288,6 +288,11 @@ int plat_mode_colours(int width, int height)
     return 0;
 }
 
+int plat_screen_samples(void)
+{
+    return 0;                                        /* (OSMesa draws no multisampling) */
+}
+
 void plat_screen_bits(int *colour, int *depth, int *stencil)
 {
     GLint z = 0, s = 0;
