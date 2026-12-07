@@ -97,6 +97,7 @@ void plat_screen_bits(int *colour, int *depth, int *stencil)
     *stencil = asked_colour == 32 ? asked_stencil : 0;   /* (as DOS-GL's cards: a stencil at 32-bit only) */
 }
 int plat_screen_samples(void) { return asked_colour == 32 ? asked_samples : 0; }   /* (as the X1650: 32-bit only) */
+void *plat_gl_proc(const char *name) { DGK_UNUSED(name); return NULL; }
 void plat_vsync(int on) { DGK_UNUSED(on); }
 int plat_mouse_present(void) { return 0; }
 void plat_mouse_relative(int on) { relative_calls++; last_relative = on; }

@@ -288,6 +288,11 @@ int plat_mode_colours(int width, int height)
     return 0;
 }
 
+void *plat_gl_proc(const char *name)
+{
+    return (void *)OSMesaGetProcAddress(name);
+}
+
 int plat_screen_samples(void)
 {
     return 0;                                        /* (OSMesa draws no multisampling) */

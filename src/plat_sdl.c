@@ -427,6 +427,11 @@ void plat_screen_bits(int *colour, int *depth, int *stencil)
 #ifndef GL_SAMPLES
 #define GL_SAMPLES 0x80A9                            /* (GL 1.3 / ARB_multisample) */
 #endif
+void *plat_gl_proc(const char *name)
+{
+    return (void *)SDL_GL_GetProcAddress(name);      /* (DOS: SDL's patch 0001 asks dglGetProcAddress) */
+}
+
 int plat_screen_samples(void)
 {
     GLint n = 0;

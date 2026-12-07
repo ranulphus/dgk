@@ -1,5 +1,6 @@
 /* gfx.c - camera matrices, meshes from arrays, the 2D overlay. */
 #include "dgk/gfx.h"
+#include "plat.h"
 #include <GL/gl.h>
 #include <math.h>
 
@@ -83,4 +84,9 @@ void dgk_gfx_overlay_end(void)
     glEnable(GL_DEPTH_TEST);
     if (overlay_cull)
         glEnable(GL_CULL_FACE);
+}
+
+void *dgk_gl_proc(const char *name)
+{
+    return name ? plat_gl_proc(name) : NULL;
 }
