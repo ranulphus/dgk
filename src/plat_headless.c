@@ -96,7 +96,7 @@ void plat_pump(void)
  * b(utton), anything else a key. */
 enum { ITEM_AXIS, ITEM_BUTTON, ITEM_KEY, ITEM_MOUSE, ITEM_MREL, ITEM_MBUTTON, ITEM_WHEEL, ITEM_TEXT };
 static struct joy_item { uint32_t tick; int kind, n, value; char text[DGK_TEXT_MAX]; } joy_items[256];
-static int joy_count = -1, joy_next, joy_any, mouse_any, text_on;
+static int joy_count = -1, joy_next, joy_any, joy_added, mouse_any, text_on;
 static int mouse_x, mouse_y;
 
 static int item_kind(const char *k)
@@ -153,15 +153,14 @@ static void joy_script(void)
 int plat_next_event(plat_event *e)
 {
     uint32_t tick = (uint32_t)(now_us / (1000000 / 60));
-    if (joy_count < 0) {
-        joy_script();
-        if (joy_any) {
-            e->type = PLAT_EV_JOY_ADDED;
-            e->name = "DGK_JOY script";
-            e->key = 4;
-            e->value = 4;
-            return 1;
-        }
+    joy_script();                       /* (parsed once; plat_mouse_present may have parsed it already) */
+    if (joy_any && !joy_added) {
+        joy_added = 1;
+        e->type = PLAT_EV_JOY_ADDED;
+        e->name = "DGK_JOY script";
+        e->key = 4;
+        e->value = 4;
+        return 1;
     }
     while (joy_next < joy_count && joy_items[joy_next].tick <= tick) {
         const struct joy_item *j = &joy_items[joy_next++];
