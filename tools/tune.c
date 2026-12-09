@@ -1,8 +1,12 @@
-/* fwtune.c - Fifth Wheel's music: tunes written as text (data/music/NAME.fwt)
- * made into standard MIDI files (format 1, 96 ticks a beat), and a C file
- * holding them for the game (build/gen/music_gen.c, in the order given).
+/* tune.c - tunes written as text (NAME.fwt, Fifth Wheel's format) made into standard MIDI files (format 1, 96
+ * ticks a beat) and a C file holding them for a game, in the order given (dgk/tune.h plays them). Moved from Fifth
+ * Wheel's tools/fwtune.c (Pilot Islands' D34).
  *
- *   fwtune OUT.c OUTDIR TUNE.fwt...
+ *   tune [-prefix P] [-include HEADER] [-parts] OUT.c OUTDIR TUNE.fwt...
+ *
+ * The C file defines `const P_tune P_tunes[]` and `const int P_ntunes`, including HEADER for P_tune (by default P
+ * is dgk and HEADER dgk/tune.h: dgk_tune); with -parts each entry also has its parts' names and channels (the
+ * fields dgk_tune has). The MIDI files go into OUTDIR as NAME.MID.
  *
  * A tune:
  *   title Open Road Rag          its name
@@ -42,7 +46,7 @@ static int line_no;
 
 static void die(const char *msg, const char *what)
 {
-    fprintf(stderr, "fwtune: %s:%d: %s%s%s\n", file, line_no, msg, what ? ": " : "", what ? what : "");
+    fprintf(stderr, "tune: %s:%d: %s%s%s\n", file, line_no, msg, what ? ": " : "", what ? what : "");
     exit(1);
 }
 
@@ -75,6 +79,7 @@ static int cmp_ev(const void *a, const void *b)
 /* ---- a part's music ------------------------------------------------------- */
 
 typedef struct partstate {
+    char name[32];
     int ch, drums;
     long t, bar_start, bar_len;
     int len;                            /* ticks of the last length */
@@ -303,6 +308,9 @@ static void track(FILE *f, int a, int b, long end)
     fseek(f, 0, SEEK_END);
 }
 
+static partstate last_part[MAX_PARTS];                  /* the last tune's parts */
+static int last_nparts;
+
 static long tune(const char *path, const char *mid_path, char *title, size_t title_cap)
 {
     static char text[MAX_TEXT], music[MAX_TEXT], *part_music[MAX_PARTS];
@@ -375,6 +383,7 @@ static long tune(const char *path, const char *mid_path, char *title, size_t tit
                 die("a part (part NAME ch N prog P vol V)", s);
             cur = nparts++;
             p = &parts[cur];
+            snprintf(p->name, sizeof p->name, "%s", name);
             p->ch = (ch - 1) & 15;
             p->drums = ch == 10;
             p->swing = swing;
@@ -470,7 +479,10 @@ static long tune(const char *path, const char *mid_path, char *title, size_t tit
     track(out, 0, nevs, end);
     size = ftell(out);
     fclose(out);
-    printf("fwtune: %s: \"%s\", %d parts, %.1f s a loop, %d events, %ld bytes\n", mid_path, title, nparts,
+    for (i = 0; i < nparts; i++)                        /* (the parts, for -parts) */
+        last_part[i] = parts[i];
+    last_nparts = nparts;
+    printf("tune: %s: \"%s\", %d parts, %.1f s a loop, %d events, %ld bytes\n", mid_path, title, nparts,
            end / (double)PPQ * 60.0 / tempo, nevs, size);
     for (i = 0; i < ndefs; i++)
         free(defs_text[i]);
@@ -480,45 +492,81 @@ static long tune(const char *path, const char *mid_path, char *title, size_t tit
 int main(int argc, char **argv)
 {
     FILE *c;
-    int i;
-    if (argc < 4) {
-        fprintf(stderr, "usage: fwtune OUT.c OUTDIR TUNE.fwt...\n");
+    const char *prefix = "dgk", *header = "dgk/tune.h", *out_c, *dir;
+    int i, first, with_parts = 0;
+    static char parts_c[1 << 16];
+    static int nparts_of[1024];
+    size_t pl = 0;
+    for (first = 1; first < argc && argv[first][0] == '-'; first++)
+        if (!strcmp(argv[first], "-prefix") && first + 1 < argc)
+            prefix = argv[++first];
+        else if (!strcmp(argv[first], "-include") && first + 1 < argc)
+            header = argv[++first];
+        else if (!strcmp(argv[first], "-parts"))
+            with_parts = 1;
+        else
+            break;
+    if (argc - first < 3) {
+        fprintf(stderr, "usage: tune [-prefix P] [-include HEADER] [-parts] OUT.c OUTDIR TUNE.fwt...\n");
         return 2;
     }
-    c = fopen(argv[1], "w");
+    out_c = argv[first];
+    dir = argv[first + 1];
+    c = fopen(out_c, "w");
     if (!c) {
-        fprintf(stderr, "fwtune: cannot write %s\n", argv[1]);
+        fprintf(stderr, "tune: cannot write %s\n", out_c);
         return 1;
     }
-    fprintf(c, "/* music_gen.c - made by tools/fwtune.c from data/music: do not edit. */\n#include \"../../game/src/music.h\"\n\n");
-    for (i = 3; i < argc; i++) {
+    {
+        /* The banner: the C file's name, and where its first tune came from */
+        const char *base = strrchr(out_c, '/'), *from = argv[first + 2], *slash = strrchr(from, '/');
+        fprintf(c, "/* %s - made by dgk's tools/tune.c from %.*s: do not edit. */\n#include \"%s\"\n\n",
+                base ? base + 1 : out_c, slash ? (int)(slash - from) : 1, slash ? from : ".", header);
+    }
+    for (i = first + 2; i < argc; i++) {
         char mid[512], title[128], name[64];
         const char *base = strrchr(argv[i], '/');
         FILE *m;
         long size, k;
+        int n = i - first - 2, j;
         snprintf(name, sizeof name, "%s", base ? base + 1 : argv[i]);
         name[strcspn(name, ".")] = 0;
-        snprintf(mid, sizeof mid, "%s/%s.MID", argv[2], name);
+        snprintf(mid, sizeof mid, "%s/%s.MID", dir, name);
         for (k = 0; mid[k]; k++)
-            if (k > (long)strlen(argv[2]))
+            if (k > (long)strlen(dir))
                 mid[k] = (char)toupper((unsigned char)mid[k]);
         size = tune(argv[i], mid, title, sizeof title);
         m = fopen(mid, "rb");
-        fprintf(c, "static const unsigned char tune%d[%ld] = {", i - 3, size);
+        fprintf(c, "static const unsigned char tune%d[%ld] = {", n, size);
         for (k = 0; k < size; k++)
             fprintf(c, "%s%d,", k % 24 ? "" : "\n   ", fgetc(m));
         fprintf(c, "\n};\n\n");
         fclose(m);
+        if (with_parts) {
+            pl += (size_t)snprintf(parts_c + pl, sizeof parts_c - pl, "static const dgk_tune_part tune%d_parts[] = {",
+                                   n);
+            for (j = 0; j < last_nparts; j++)
+                pl += (size_t)snprintf(parts_c + pl, sizeof parts_c - pl, " { \"%s\", %d },", last_part[j].name,
+                                       last_part[j].ch);
+            pl += (size_t)snprintf(parts_c + pl, sizeof parts_c - pl, " };\n");
+            nparts_of[n & 1023] = last_nparts;
+        }
     }
-    fprintf(c, "const music_tune music_tunes[] = {\n");
-    for (i = 3; i < argc; i++) {
+    if (with_parts)
+        fprintf(c, "%s\n", parts_c);
+    fprintf(c, "const %s_tune %s_tunes[] = {\n", prefix, prefix);
+    for (i = first + 2; i < argc; i++) {
         const char *base = strrchr(argv[i], '/');
         char name[64];
+        int n = i - first - 2;
         snprintf(name, sizeof name, "%s", base ? base + 1 : argv[i]);
         name[strcspn(name, ".")] = 0;
-        fprintf(c, "    { \"%s\", tune%d, sizeof tune%d },\n", name, i - 3, i - 3);
+        if (with_parts)
+            fprintf(c, "    { \"%s\", tune%d, sizeof tune%d, tune%d_parts, %d },\n", name, n, n, n, nparts_of[n & 1023]);
+        else
+            fprintf(c, "    { \"%s\", tune%d, sizeof tune%d },\n", name, n, n);
     }
-    fprintf(c, "};\nconst int music_ntunes = %d;\n", argc - 3);
+    fprintf(c, "};\nconst int %s_ntunes = %d;\n", prefix, argc - first - 2);
     fclose(c);
     return 0;
 }

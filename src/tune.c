@@ -1,17 +1,9 @@
-/* music.c - the music player (see music.h): a tune's MIDI file read into its messages, timed in
- * microseconds, which go to dgk's music (dgk/midi.h) a little ahead of their time. */
-#include "music.h"
-#include "dgk/app.h"
-#include "dgk/base.h"
-#include "dgk/log.h"
+/* tune.c - the tune player (dgk/tune.h): a tune's MIDI file read into its messages, timed in microseconds, which go
+ * to dgk's music (dgk/midi.h) a little ahead of their time. From Fifth Wheel's music.c (its playlist stays there). */
+#include "dgk/tune.h"
 #include "dgk/midi.h"
 #include <stdlib.h>
 #include <string.h>
-
-#define MAX_EVENTS 16384
-#define DRIVE_FIRST 2                /* music_tunes[2..]: the driving tunes */
-#define DRIVE_LOOPS 1                /* each played this many times before the next (once: the owner, 2026-11-26) */
-#define AHEAD_US 150000              /* messages go this far ahead of their time (a slow frame's worth) */
 
 /* ---- the tune ---------------------------------------------------------------- */
 
@@ -20,10 +12,12 @@ typedef struct mev {
     uint8_t st, d1, d2;
 } mev;
 
-static mev evs[MAX_EVENTS];
-static int nev, pos, tune = -1, want = MUSIC_OFF, drive, loops, device = DGK_MIDI_OFF;
+static mev evs[DGK_TUNE_EVENTS];
+static int nev, pos, playing;
 static uint32_t loop_us;
-static uint64_t t0;                  /* the tune's start, this time round, on now_us's clock */
+static uint64_t t0;                  /* the tune's start, this time round, on the caller's clock */
+static int part_vol[16] = { 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100 };
+static uint8_t tune_cc7[16] = { 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100 };
 
 typedef struct tev {
     uint32_t tick;
@@ -45,15 +39,16 @@ static uint32_t rd32(const unsigned char *p)
     return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
 }
 
-/* A standard MIDI file (format 0 or 1, ticks a beat) into evs[], timed in microseconds; 0, or -1 if it is not
- * one. The loop: the longest track's end. */
-static int load(const unsigned char *d, unsigned int size)
+int dgk_tune_load(const unsigned char *d, unsigned int size)
 {
-    static tev t[MAX_EVENTS];
+    static tev t[DGK_TUNE_EVENTS];
     unsigned int at = 14, i;
     int nt = 0, tracks, division, k;
     uint32_t end = 0, tempo = 500000, last_tick = 0;
     double us = 0;
+    playing = 0;
+    nev = 0;
+    loop_us = 0;
     if (size < 14 || memcmp(d, "MThd", 4) || rd32(d + 4) != 6)
         return -1;
     tracks = d[10] << 8 | d[11];
@@ -83,7 +78,7 @@ static int load(const unsigned char *d, unsigned int size)
                 do
                     mlen = mlen << 7 | (d[p] & 0x7F);
                 while ((d[p++] & 0x80) && p < stop);
-                if (type == 0x51 && mlen == 3 && nt < MAX_EVENTS) {
+                if (type == 0x51 && mlen == 3 && nt < DGK_TUNE_EVENTS) {
                     t[nt].tick = tick;
                     t[nt].order = nt;
                     t[nt].st = 0xFF;
@@ -102,7 +97,7 @@ static int load(const unsigned char *d, unsigned int size)
             } else {
                 int n = (st & 0xF0) == 0xC0 || (st & 0xF0) == 0xD0 ? 1 : 2;
                 run = st;
-                if (nt < MAX_EVENTS) {
+                if (nt < DGK_TUNE_EVENTS) {
                     t[nt].tick = tick;
                     t[nt].order = nt;
                     t[nt].st = st;
@@ -118,7 +113,6 @@ static int load(const unsigned char *d, unsigned int size)
         at = stop;
     }
     qsort(t, (size_t)nt, sizeof t[0], cmp_tev);
-    nev = 0;
     for (i = 0; i < (unsigned int)nt; i++) {
         us += (double)(t[i].tick - last_tick) * tempo / division;
         last_tick = t[i].tick;
@@ -137,141 +131,99 @@ static int load(const unsigned char *d, unsigned int size)
     return nev > 0 && loop_us > 0 ? 0 : -1;
 }
 
-/* ---- playing -------------------------------------------------------------- */
-
-/* The game's clock (in a -fixed test, its ticks: the same messages at the same times every run). */
-static uint64_t now_us(void)
+int dgk_tune_events(void)
 {
-    return dgk_app.fixed ? (uint64_t)dgk_app.ticks * 1000000u / DGK_TICK_HZ : dgk_now_us();
+    return nev;
 }
+
+uint32_t dgk_tune_loop_us(void)
+{
+    return loop_us;
+}
+
+/* ---- playing -------------------------------------------------------------- */
 
 static uint32_t ms(uint64_t us)
 {
     return (uint32_t)(us / 1000u);
 }
 
-/* Every channel as General MIDI starts it (each tune sets its programs and volumes at its start). */
-static void reset_channels(uint64_t at)
+/* A channel volume as the part's volume has it (exactly as written at 100). */
+static uint8_t part_scaled(int c, uint8_t v)
+{
+    return part_vol[c] == 100 ? v : (uint8_t)(v * part_vol[c] / 100);
+}
+
+void dgk_tune_start(uint64_t at)
 {
     int c;
+    if (nev <= 0 || loop_us == 0)
+        return;
+    /* Every channel as General MIDI starts it (each tune sets its programs and volumes at its start). */
     for (c = 0; c < 16; c++) {
         dgk_midi_send(ms(at), (uint8_t)(0xB0 | c), 121, 0);   /* the controllers reset */
         dgk_midi_send(ms(at), (uint8_t)(0xE0 | c), 0, 64);    /* no bend */
+        tune_cc7[c] = 100;
     }
-}
-
-/* Tune t from `at` on (the last one's end, so the turns follow seamlessly; else now, after silence). */
-static void start(int t, uint64_t at)
-{
-    tune = -1;
-    if (t < 0 || t >= music_ntunes || load(music_tunes[t].data, music_tunes[t].size) != 0)
-        return;
-    tune = t;
     pos = 0;
-    loops = 0;
     t0 = at;
-    reset_channels(at);
-    dgk_log("FW-MUSIC %s: %d events, %.1f s a loop", music_tunes[t].name, nev, loop_us / 1e6);
+    playing = 1;
 }
 
-static void start_now(int t)
+int dgk_tune_update(uint64_t now)
 {
-    dgk_midi_panic();
-    start(t, now_us());
-}
-
-void music_init(void)
-{
-    device = dgk_app.sound ? dgk_midi_open(DGK_MIDI_AUTO) : DGK_MIDI_OFF;
-    dgk_log("FW-MUSIC %s", device == DGK_MIDI_OFF ? "nothing to play it on: no music" : dgk_midi_name());
-}
-
-void music_want(int what)
-{
-    if (what == want)
-        return;
-    want = what;
-    if (device == DGK_MIDI_OFF)
-        return;
-    switch (what) {
-    case MUSIC_TITLE:
-        start_now(0);
-        break;
-    case MUSIC_GARAGE:
-        start_now(1);
-        break;
-    case MUSIC_DRIVING:
-        start_now(DRIVE_FIRST + drive % DGK_MAX(music_ntunes - DRIVE_FIRST, 1));
-        break;
-    default:
-        dgk_midi_panic();
-        tune = -1;
-        break;
-    }
-}
-
-int music_play(const char *name)
-{
-    int t;
-    for (t = 0; t < music_ntunes; t++)
-        if (!strcmp(music_tunes[t].name, name))
-            break;
-    if (t == music_ntunes)
+    if (!playing)
         return 0;
-    want = -1;                               /* (none of MUSIC_*: no turns) */
-    if (device != DGK_MIDI_OFF)
-        start_now(t);
-    return 1;
-}
-
-void music_volume(int l)
-{
-    dgk_midi_volume(DGK_CLAMP(l, 0, 10) * 10);
-}
-
-void music_update(void)
-{
-    uint64_t now;
-    if (device == DGK_MIDI_OFF)
-        return;
-    now = now_us();
-    while (tune >= 0) {
-        if (pos < nev) {
-            const mev *e = &evs[pos];
-            if (t0 + e->us > now + AHEAD_US)
-                break;
-            dgk_midi_send(ms(t0 + e->us), e->st, e->d1, e->d2);
-            pos++;
-            continue;
+    while (pos < nev) {
+        const mev *e = &evs[pos];
+        uint8_t d2 = e->d2;
+        if (t0 + e->us > now + DGK_TUNE_AHEAD_US)
+            return 0;
+        if ((e->st & 0xF0) == 0xB0 && e->d1 == 7) {
+            tune_cc7[e->st & 15] = e->d2;
+            d2 = part_scaled(e->st & 15, e->d2);
         }
-        /* The end: round again from it, or (driving, played enough) the next driving tune. */
-        if (t0 + loop_us > now + AHEAD_US)
-            break;
-        t0 += loop_us;
-        pos = 0;
-        if (want == MUSIC_DRIVING && ++loops >= DRIVE_LOOPS && music_ntunes > DRIVE_FIRST + 1) {
-            drive++;
-            start(DRIVE_FIRST + drive % (music_ntunes - DRIVE_FIRST), t0);
-        }
+        dgk_midi_send(ms(t0 + e->us), e->st, e->d1, d2);
+        pos++;
     }
-    dgk_midi_service(ms(now));
+    return t0 + loop_us <= now + DGK_TUNE_AHEAD_US;
 }
 
-void music_shutdown(void)
+void dgk_tune_again(void)
 {
-    if (device == DGK_MIDI_OFF)
+    t0 += loop_us;
+    pos = 0;
+}
+
+uint64_t dgk_tune_end_us(void)
+{
+    return t0 + loop_us;
+}
+
+void dgk_tune_stop(void)
+{
+    playing = 0;
+}
+
+int dgk_tune_playing(void)
+{
+    return playing;
+}
+
+void dgk_tune_part_volume(int channel, int percent, uint64_t now)
+{
+    if (channel < 0 || channel > 15)
         return;
-    dgk_midi_close();
-    device = DGK_MIDI_OFF;
-    tune = -1;
+    part_vol[channel] = DGK_CLAMP(percent, 0, 100);
+    if (playing)
+        dgk_midi_send(ms(now), (uint8_t)(0xB0 | channel), 7, part_scaled(channel, tune_cc7[channel]));
 }
 
-double music_loop_s(void)
+int dgk_tune_channel(const dgk_tune *t, const char *part)
 {
-    return tune >= 0 ? loop_us / 1e6 : 0;
-}
-
-const char *music_playing(void)
-{
-    return tune >= 0 ? music_tunes[tune].name : NULL;
+    int i;
+    for (i = 0; t && i < t->nparts; i++)
+        if (!strcmp(t->parts[i].name, part))
+            return t->parts[i].channel;
+    return -1;
 }

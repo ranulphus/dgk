@@ -23,6 +23,7 @@ as it is, as it does RetroGPU (DOS-GL, the HAL): no pins (the owner's decision,
 | `dgk/text.h` | bitmap text from an atlas baked by `tools/fontbake.py` |
 | `dgk/mix.h` | an integer mixer: 12 mono voices, volume and pitch |
 | `dgk/midi.h` | music as General MIDI messages, wherever the game runs: the FM chip (GLOS's driver and instruments), GLOS's MIDI ports, an MPU-401, an emulated OPL3 off DOS |
+| `dgk/tune.h` | tunes: standard MIDI files (from text by `tools/tune.c`) timed and sent through `dgk/midi.h` ahead of their time, looped or followed by another; each part's volume set while it plays (from Fifth Wheel) |
 | `dgk/net.h` | the network, wherever the game runs: ENet for the game's links and UDP for finding games on the LAN, on GLOS's sockets, the host's, or none on plain DOS; what there is and why not |
 | `dgk/pak.h` | packs: named, CRC-checked sections loaded whole (`tools/pakw.c` writes them) |
 | `dgk/path.h` | a file's path on this platform: the game's data and what it writes, named once as DOS would |
@@ -111,3 +112,8 @@ MIT (`LICENSE`). `third_party/ymfm`: BSD-3-Clause (its `LICENSE`), in the
 host builds only. `third_party/enet`: MIT (its `LICENSE`; `README.md` there
 says where it came from). GLOS's driver and library, built from GLOS's
 checkout: MIT.
+
+`tools/tune.c` makes tunes written as text (Fifth Wheel's `.fwt`: parts on MIDI channels, phrases, swing, drums)
+into standard MIDI files and a C file for a game (`tune [-prefix P] [-include HEADER] [-parts] OUT.c OUTDIR
+TUNE.fwt...`); a game builds it for its host (`cc -o build/tools/tune $(DGK)/tools/tune.c`). `dgk/tune.h` plays
+them; it needs only `dgk/base.h`, `dgk/log.h` and `dgk/midi.h`'s functions (a test may stub them).

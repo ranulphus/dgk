@@ -3,6 +3,7 @@
  * tick, the vector helpers, the music (GLOS's FM driver on ymfm) and the network (loopback). */
 #include "dgk/app.h"
 #include "dgk/midi.h"
+#include "dgk/tune.h"
 #include "dgk/mix.h"
 #include "dgk/net.h"
 #include "dgk/path.h"
@@ -415,6 +416,75 @@ static void network(void)
         enet_host_destroy(server);
 }
 
+/* A tune (dgk/tune.h): a made-up MIDI file's messages sent at their times (the log, DGK_MIDI_LOG), its loop's end
+ * told and gone round, a part's volume sent again scaled and its next CC7 scaled too. */
+static void tunes(void)
+{
+    static const unsigned char smf[] = {
+        'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 0, 0, 1, 0, 96,
+        'M', 'T', 'r', 'k', 0, 0, 0, 23,
+        0x00, 0xFF, 0x51, 0x03, 0x07, 0xA1, 0x20,           /* 120 beats a minute */
+        0x00, 0xB0, 7, 100,                                 /* channel 1's volume */
+        0x00, 0x90, 60, 100,                                /* middle C */
+        0x60, 0x80, 60, 0,                                  /* off a beat on: 0.5 s */
+        0x60, 0xFF, 0x2F, 0x00,                             /* the end a beat later: 1 s */
+    };
+    static const dgk_tune_part parts[] = { { "melody", 0 }, { "drums", 9 } };
+    const dgk_tune t = { "test", smf, sizeof smf, parts, 2 };
+    const char *path = "build/tune_test.log";
+    char line[64];
+    unsigned long at;
+    unsigned st, d1, d2;
+    int n = 0, cc7_50 = 0, last_cc7_at = -1, offs = 0;
+    FILE *f;
+    remove(path);
+    setenv("DGK_MIDI_LOG", path, 1);
+    CHECK(dgk_midi_open(DGK_MIDI_AUTO) != DGK_MIDI_OFF, "nothing to play a tune on");
+    CHECK(dgk_tune_load(smf, 13) == -1 && !dgk_tune_playing(), "a short file was taken");
+    CHECK(dgk_tune_load(smf, sizeof smf) == 0, "the tune did not load");
+    CHECK(dgk_tune_events() == 3 && dgk_tune_loop_us() == 1000000, "%d events, %u us a loop", dgk_tune_events(),
+          (unsigned)dgk_tune_loop_us());
+    dgk_tune_start(0);
+    CHECK(dgk_tune_update(0) == 0, "the end told at once");
+    CHECK(dgk_tune_update(400000) == 0, "the end told at 0.4 s");
+    CHECK(dgk_tune_update(900000) == 1, "the end not told at 0.9 s (it is due by 1.05 s)");
+    dgk_tune_again();
+    CHECK(dgk_tune_end_us() == 2000000, "the second time round ends at %lu us", (unsigned long)dgk_tune_end_us());
+    CHECK(dgk_tune_update(900000) == 0, "the end told again at once");
+    dgk_tune_part_volume(0, 50, 950000);
+    dgk_tune_update(1400000);
+    dgk_tune_update(1900000);
+    dgk_tune_again();
+    dgk_tune_update(1900000);
+    dgk_tune_stop();
+    CHECK(dgk_tune_update(5000000) == 0 && !dgk_tune_playing(), "it played on, stopped");
+    dgk_tune_part_volume(0, 100, 5000000);
+    CHECK(dgk_tune_channel(&t, "drums") == 9 && dgk_tune_channel(&t, "bass") == -1, "the parts' channels");
+    dgk_midi_close();
+    unsetenv("DGK_MIDI_LOG");
+    f = fopen(path, "r");
+    CHECK(f != NULL, "no log at %s", path);
+    while (f && fgets(line, sizeof line, f))
+        if (sscanf(line, "%lu %x %x %x", &at, &st, &d1, &d2) == 4) {
+            n++;
+            if (st == 0x80) {
+                offs++;
+                CHECK(at == 500 || at == 1500, "a note off at %lu ms", at);
+            }
+            if (st == 0xB0 && d1 == 7) {
+                last_cc7_at = (int)at;
+                cc7_50 += d2 == 50;
+            }
+        }
+    if (f)
+        fclose(f);
+    /* the resets (32); twice round (3 events each) and the third's first two (its note off not due by 2.05 s);
+     * and the part's volume once */
+    CHECK(n == 32 + 8 + 1 && offs == 2, "%d messages logged, %d note offs", n, offs);
+    CHECK(cc7_50 == 2 && last_cc7_at == 2000, "the part's volume: %d at half, the last at %d ms", cc7_50,
+          last_cc7_at);
+}
+
 int main(void)
 {
     loop_input();
@@ -422,6 +492,7 @@ int main(void)
     clock_back();
     vectors();
     music();
+    tunes();
     paths();
     network();
     printf("test_dgk: %d checks, %d failures\n", checks, failures);
