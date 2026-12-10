@@ -132,6 +132,6 @@ void dgk_mouse_cursor(int show);          /* the system's pointer over the windo
 void dgk_text_input(int on);
 void dgk_service(void);                   /* give SDL (and its audio thread) a turn */
 void dgk_service_if_due(void);            /* the same, if 8 ms have passed since the last */
-uint64_t dgk_now_us(void);
+uint64_t dgk_now_us(void);                 /* microseconds, never back (a platform clock's step back: none) */
 
 #endif

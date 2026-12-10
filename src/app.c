@@ -25,6 +25,18 @@ static struct {
     struct { uint32_t frame; char name[16]; } shots[MAX_SHOTS];
 } opt;
 static uint64_t last_service_us, last_swap_us;
+
+/* The platform's clock, never back: DJGPP's uclock stepped back a few times a minute under ibm300pl's GLOS
+ * kernel bf895b39 (PilotIslands and DOS-GL, 2026-12-10), and a difference across the step wrapped round (a
+ * frame of 4,294,943 ms). A step back counts as no time; the clock goes on from the latest reading. */
+static uint64_t now_us(void)
+{
+    static uint64_t latest;
+    uint64_t t = plat_now_us();
+    if (t > latest)
+        latest = t;
+    return latest;
+}
 static char *heap_base;                       /* sbrk(0) at the start: FW-MEM at the end */
 static uint64_t sum_tris, sum_draws;          /* over the frames drawn: FW-STAT at the end */
 static uint32_t max_tris, max_draws, counted;
@@ -100,12 +112,12 @@ static void parse(int argc, char **argv)
 void dgk_service(void)
 {
     plat_pump();
-    last_service_us = plat_now_us();
+    last_service_us = now_us();
 }
 
 void dgk_service_if_due(void)
 {
-    if (plat_now_us() - last_service_us >= 8000)
+    if (now_us() - last_service_us >= 8000)
         dgk_service();
 }
 
@@ -126,7 +138,7 @@ void dgk_app_vsync(int on)
 
 uint64_t dgk_now_us(void)
 {
-    return plat_now_us();
+    return now_us();
 }
 
 void dgk_mouse_relative(int on)
@@ -291,14 +303,14 @@ int dgk_app_run(const dgk_app_desc *d, void *u, int argc, char **argv)
     }
     if (opt.sound)
         plat_audio_open();                    /* after the load: nothing yields during it */
-    prev = plat_now_us();
+    prev = now_us();
     while (!dgk_app.quit) {
         dgk_service();
         events();
         if (dgk_app.fixed)
             tick(d, u);
         else {
-            uint64_t now = plat_now_us();
+            uint64_t now = now_us();
             int n = 0;
             acc += now - prev;
             prev = now;
@@ -323,7 +335,7 @@ int dgk_app_run(const dgk_app_desc *d, void *u, int argc, char **argv)
         dgk_service();
         plat_swap();
         {
-            uint64_t now = plat_now_us();
+            uint64_t now = now_us();
             if (bench_on && last_swap_us)
                 dgk_bench_frame(now - last_swap_us, dgk_gfx_tris);
             dgk_app.frame_us = last_swap_us ? (uint32_t)(now - last_swap_us) : 0;
