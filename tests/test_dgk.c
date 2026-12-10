@@ -80,7 +80,11 @@ void plat_swap(void)
     frame_no++;
     now_us += 1000000 / 60;
 }
-uint64_t plat_now_us(void) { return now_us; }
+/* A clock read low through one frame (glitch_frame, by glitch_us): DJGPP's uclock does, a few times a minute
+ * (its PIT and the BIOS's tick count read out of step). */
+static uint32_t glitch_frame = 0xFFFFFFFFu;
+static uint64_t glitch_us;
+uint64_t plat_now_us(void) { return frame_no == glitch_frame ? now_us - glitch_us : now_us; }
 int plat_snapshot(const char *name) { DGK_UNUSED(name); return 0; }
 void plat_audio_open(void) {}
 void plat_audio_close(void) {}
@@ -217,6 +221,47 @@ static void colour(void)
         CHECK(asked_samples == 4 && dgk_app.samples == 0, "-samples 4 at 16-bit: the closest, none: %d",
               dgk_app.samples);
     }
+}
+
+/* The clock read back (not fixed ticks: the real loop): the same ticks as without, no frame time wrapped. */
+static uint32_t clock_ticks, clock_worst;
+
+static void clock_tick(void *u)
+{
+    DGK_UNUSED(u);
+    clock_ticks++;
+    clock_worst = DGK_MAX(clock_worst, dgk_app.frame_us);
+}
+
+static void clock_back(void)
+{
+    char *argv[] = { (char *)"test", (char *)"-frames", (char *)"60", NULL };
+    dgk_app_desc d;
+    uint32_t plain;
+    memset(&d, 0, sizeof d);
+    d.title = "test_dgk";
+    d.tick = clock_tick;
+    memset(&dgk_app, 0, sizeof dgk_app);             /* (as a program starts: the runs before ended it) */
+    frame_no = 0;
+    clock_ticks = clock_worst = 0;
+    CHECK(dgk_app_run(&d, NULL, 3, argv) == 0, "dgk_app_run, the clock steady, failed");
+    plain = clock_ticks;
+    CHECK(plain >= 58 && clock_worst <= 1000000 / 60 + 1, "steady: %lu ticks in 60 frames, the worst %lu us",
+          (unsigned long)plain, (unsigned long)clock_worst);
+    memset(&dgk_app, 0, sizeof dgk_app);
+    frame_no = 0;
+    clock_ticks = clock_worst = 0;
+    glitch_frame = 20;
+    glitch_us = 55000;                               /* (a PIT tick's worth: 54.9 ms) */
+    CHECK(dgk_app_run(&d, NULL, 3, argv) == 0, "dgk_app_run, the clock read back, failed");
+    glitch_frame = 0xFFFFFFFFu;
+    CHECK(clock_ticks == plain, "read back: %lu ticks, steady %lu", (unsigned long)clock_ticks,
+          (unsigned long)plain);
+    CHECK(clock_worst <= 2 * (1000000 / 60) + 1 && dgk_app.frame_us <= 2 * (1000000 / 60) + 1,
+          "read back: the worst frame %lu us, the last %lu", (unsigned long)clock_worst,
+          (unsigned long)dgk_app.frame_us);
+    CHECK(dgk_now_us() >= now_us - 1, "dgk_now_us %llu behind the clock %llu", (unsigned long long)dgk_now_us(),
+          (unsigned long long)now_us);
 }
 
 static void vectors(void)
@@ -374,6 +419,7 @@ int main(void)
 {
     loop_input();
     colour();
+    clock_back();
     vectors();
     music();
     paths();
