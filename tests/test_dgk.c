@@ -485,11 +485,36 @@ static void tunes(void)
           last_cc7_at);
 }
 
+/* The x87's square root rounded to float against the host's sqrtf (correctly rounded): every float's bits in steps
+ * of 97 (22 million of them, every exponent) and the awkward ones. The whole range was compared once, 2026-12-11. */
+static void x87_sqrt(void)
+{
+#if defined(__GNUC__) && (defined(__i386__) || defined(__x86_64__))
+    static const float odd[] = { 0.0f, 1.0f, 2.0f, 0.25f, 1e-45f, 1.17549435e-38f, 3.40282347e38f, 16777215.0f };
+    uint32_t u, diff = 0, n = 0;
+    size_t i;
+    for (u = 0; u < 0x7F800000u; u += 97, n++) {
+        float x, a, b;
+        memcpy(&x, &u, 4);
+        a = dgk_x87_sqrtf(x);
+        b = sqrtf(x);
+        diff += memcmp(&a, &b, 4) != 0;
+    }
+    for (i = 0; i < DGK_ARRAY_LEN(odd); i++) {
+        float a = dgk_x87_sqrtf(odd[i]), b = sqrtf(odd[i]);
+        diff += memcmp(&a, &b, 4) != 0;
+    }
+    CHECK(diff == 0, "the x87's sqrt differs from sqrtf for %lu of %lu floats", (unsigned long)diff,
+          (unsigned long)n);
+#endif
+}
+
 int main(void)
 {
     loop_input();
     colour();
     clock_back();
+    x87_sqrt();
     vectors();
     music();
     tunes();

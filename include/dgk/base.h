@@ -26,6 +26,12 @@ void *dgk_arena_alloc(dgk_arena *a, size_t n);           /* 16-byte aligned; NUL
 void  dgk_arena_reset(dgk_arena *a);
 void  dgk_arena_free(dgk_arena *a);
 
+/* The x87's square root rounded to float: the same bits as a correctly rounded sqrtf (src/dosmath.c, which on DOS
+ * makes it sqrtf itself); on GCC for x86 alone. */
+#if defined(__GNUC__) && (defined(__i386__) || defined(__x86_64__))
+float dgk_x87_sqrtf(float x);
+#endif
+
 uint32_t dgk_crc32(uint32_t crc, const void *p, size_t n); /* start with 0 */
 uint32_t dgk_fnv1a(uint32_t h, const void *p, size_t n);   /* start with 2166136261 */
 
