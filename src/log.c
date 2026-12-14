@@ -1,4 +1,6 @@
-/* log.c - one-line messages: COM1 on DOS (when asked), stderr elsewhere. */
+/* log.c - one-line messages: COM1 on DOS (when asked), stderr elsewhere; on DOS the errors to stderr too (dgk/log.h).
+ * (DOS-GL, 2026-12-13: FWHEEL refused its full screen under GLOS's desktop and stopped with nothing on the screen,
+ * its FW-ERROR on a serial line no one was reading.) */
 #include "dgk/log.h"
 #include "dgk/base.h"
 #include <stdarg.h>
@@ -42,6 +44,48 @@ void dgk_log_serial(int on)
 }
 #endif
 
+int dgk_log_is_error(const char *line)
+{
+    size_t n = strcspn(line, " ");
+    return (n >= 6 && !strncmp(line + n - 6, "-ERROR", 6)) || (n >= 5 && !strncmp(line + n - 5, "-FAIL", 5));
+}
+
+#ifdef DGK_DOS
+#define HELD 4
+static int screen_open;
+static char held[HELD][256];
+static int nheld;
+
+void dgk_log_screen(int open)
+{
+    int i;
+    screen_open = open;
+    if (open)
+        return;
+    for (i = 0; i < nheld; i++)                      /* (the text screen back: what went wrong while it was not) */
+        fprintf(stderr, "%s\n", held[i]);
+    nheld = 0;
+}
+
+static void to_stderr(const char *line)
+{
+    if (!screen_open) {
+        fprintf(stderr, "%s\n", line);
+        return;
+    }
+    if (nheld == HELD) {                             /* (the last four kept) */
+        memmove(held[0], held[1], sizeof held[0] * (HELD - 1));
+        nheld--;
+    }
+    snprintf(held[nheld++], sizeof held[0], "%s", line);
+}
+#else
+void dgk_log_screen(int open)
+{
+    DGK_UNUSED(open);
+}
+#endif
+
 void dgk_log(const char *fmt, ...)
 {
     char line[256];
@@ -61,6 +105,8 @@ void dgk_log(const char *fmt, ...)
         com1_put('\r');
         com1_put('\n');
     }
+    if (dgk_log_is_error(line))
+        to_stderr(line);
 #else
     fprintf(stderr, "%s\n", line);
 #endif

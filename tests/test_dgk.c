@@ -7,6 +7,7 @@
 #include "dgk/mix.h"
 #include "dgk/net.h"
 #include "dgk/path.h"
+#include "dgk/log.h"
 #include "dgk/vec.h"
 #include <math.h>
 #include "plat.h"
@@ -509,12 +510,25 @@ static void x87_sqrt(void)
 #endif
 }
 
+/* Which lines are errors, which on DOS go to stderr as well (log.c): the tag up to the first space ending -ERROR or
+ * -FAIL, and no other. */
+static void error_lines(void)
+{
+    CHECK(dgk_log_is_error("FW-ERROR OpenGL: no full screen") && dgk_log_is_error("FW-FAIL start the platform"),
+          "FW-ERROR and FW-FAIL lines are errors");
+    CHECK(dgk_log_is_error("EV-ERROR x") && dgk_log_is_error("FW-FAIL"), "any game's tag; a tag alone");
+    CHECK(!dgk_log_is_error("FW-WARN no audio: FW-ERROR") && !dgk_log_is_error("FW-START 640x480") &&
+              !dgk_log_is_error("FW-ERRORS x") && !dgk_log_is_error("ERROR") && !dgk_log_is_error(""),
+          "warnings, other tags and an -ERROR past the tag are not");
+}
+
 int main(void)
 {
     loop_input();
     colour();
     clock_back();
     x87_sqrt();
+    error_lines();
     vectors();
     music();
     tunes();

@@ -273,6 +273,7 @@ int dgk_app_run(const dgk_app_desc *d, void *u, int argc, char **argv)
         dgk_test_check("start", 0, "the platform did not open");
         return opt.test ? dgk_test_end() : 1;
     }
+    dgk_log_screen(1);                               /* (from here a DOS error waits for the text screen: log.h) */
     dgk_log("FW-START %dx%d %s", dgk_app.width, dgk_app.height, plat_describe());
     plat_screen_bits(&dgk_app.colour_bits, &dgk_app.depth_bits, &dgk_app.stencil_bits);
     dgk_app.samples = plat_screen_samples();
@@ -299,6 +300,7 @@ int dgk_app_run(const dgk_app_desc *d, void *u, int argc, char **argv)
     if (d->init && d->init(u) != 0) {
         dgk_test_check("init", 0, "the game did not start");
         plat_close();
+        dgk_log_screen(0);
         return opt.test ? dgk_test_end() : 1;
     }
     if (opt.sound)
@@ -373,8 +375,10 @@ int dgk_app_run(const dgk_app_desc *d, void *u, int argc, char **argv)
         else
             dgk_test_check("frames", !failed, "%lu drawn", (unsigned long)dgk_app.frame);
         plat_close();
+        dgk_log_screen(0);
         return dgk_test_end();
     }
     plat_close();
+    dgk_log_screen(0);
     return 0;
 }
