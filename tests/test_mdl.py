@@ -157,6 +157,13 @@ class Statements(unittest.TestCase):
                 build_text(MATS + "model a\ncyl at 0 0 0 %s mat m\n" % text)
             self.assertIn(words, str(e.exception))
 
+    def test_loft_closed_to_a_point(self):
+        # a ring of no width and height (a nose, a tail): its corners face out of the loft's end, not nowhere
+        m = build_text(MATS + "model a\nloft mat m sides 4 cap no\n  ring -1 0 0\n  ring 0 1 1\n  ring 1 0 0\nend\n")[0]
+        ends = [(q[2], n) for t in m.nodes[0].levels[2] for q, n in zip(t.p, t.n) if abs(q[2]) > 0.99]
+        self.assertTrue(ends and all(abs(n[2] - (1 if z > 0 else -1)) < 1e-9 and abs(n[0]) + abs(n[1]) < 1e-9
+                                     for z, n in ends), "the tip's corners face along the axis, out")
+
 
 class Outputs(unittest.TestCase):
     def test_symmetric_keys_at_both_ends(self):

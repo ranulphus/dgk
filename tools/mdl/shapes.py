@@ -396,9 +396,16 @@ def loft(rings, sides=8, smooth=True, cap=True):
         pts.append([(dx + math.cos(2 * math.pi * s / sides) * w / 2, dy + math.sin(2 * math.pi * s / sides) * hgt / 2, z)
                     for s in range(sides)])
     nrm = []
+    mid = (rings[0][0] + rings[-1][0]) / 2
     for r in range(len(rings)):
         a, b = pts[max(r - 1, 0)], pts[min(r + 1, len(rings) - 1)]
         row = []
+        if rings[r][1] <= 0 and rings[r][2] <= 0:
+            # A ring closed to a point (a nose, a tail, a wingtip): its corners, one place, face along the loft's
+            # axis, out of its end (as Pilot Islands' and Fifth Wheel's lofts have it; around it they had none).
+            out_z = -1.0 if r == 0 else 1.0 if r == len(rings) - 1 else (1.0 if rings[r][0] >= mid else -1.0)
+            nrm.append([(0.0, 0.0, out_z)] * sides)
+            continue
         for s in range(sides):
             along = sub(b[s], a[s])
             around = sub(pts[r][(s + 1) % sides], pts[r][(s - 1) % sides])
