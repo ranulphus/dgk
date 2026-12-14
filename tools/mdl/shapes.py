@@ -2,7 +2,8 @@
 corners and n three corner normals (None for flat: the face's). Convex shapes are wound by convex() afterwards.
 
 box, wedge, fin and cyl are Echoes' (game/src/render/shipmesh.c, 2026-11-20), corner for corner, so its ships
-convert pixel-equal; the rest serve the other games and new models.
+convert pixel-equal; rbox and cyl's `fw` ring are Fifth Wheel's (game/src/mesh.c, 2026-12-14), the same way; the
+rest serve the other games and new models.
 """
 import math
 from .model import add, sub, scale, dot, cross, unit
@@ -246,38 +247,144 @@ def _hull(points):
     return [(tuple(pts[k] for k in f), None) for f in faces]
 
 
-def rbox(size, radius=0.0, steps=1):
-    """A box with its edges rounded by radius in steps (the hull of eight spheres' octants); corners' normals
-    round, faces' flat."""
-    h = (size[0] / 2, size[1] / 2, size[2] / 2)
-    r = max(0.0, min(radius, min(h)))
-    if r <= 0 or steps <= 0:
-        return box(size)
-    inner = tuple(x - r for x in h)
-    pts, normal_at = [], {}
-    for sx in (-1, 1):
-        for sy in (-1, 1):
-            for sz in (-1, 1):
-                c = (inner[0] * sx, inner[1] * sy, inner[2] * sz)
-                for i in range(steps + 1):
-                    th = (math.pi / 2) * i / steps
-                    for j in range(steps + 1 - (0 if i < steps else steps)):
-                        ph = (math.pi / 2) * j / steps if steps else 0
-                        d = (math.cos(th) * math.cos(ph) * sx, math.sin(th) * sy, math.cos(th) * math.sin(ph) * sz)
-                        p = add(c, scale(d, r))
-                        key = tuple(round(v, 9) for v in p)
-                        if key not in normal_at:
-                            normal_at[key] = d
-                            pts.append(p)
-    tris = _hull(pts)
+# ---- Fifth Wheel's kit -------------------------------------------------------------------------------------------
+# rbox and cyl's `fw` ring are Fifth Wheel's builders (game/src/mesh.c's mb_box, mb_rbox and mb_cylinder), corner
+# for corner and triangle for triangle, so its vehicles convert pixel-equal. They are made in Fifth Wheel's own
+# axes (x forward, y up, z right) and turned into the models' (x right, y up, z forward) by swapping x and z, a
+# mirror: each triangle's second and third corners swap with it, so that the game's loader, mirroring back,
+# gets mesh.c's triangles in mesh.c's order.
+
+def _to_model(tris):
     out = []
-    for p, _ in tris:
-        fn = unit(face_normal(p))
-        ns = tuple(normal_at[tuple(round(v, 9) for v in q)] for q in p)
-        if all(dot(q, fn) > 0.999 for q in ns):
-            ns = None                       # a flat face
-        out.append((p, ns))
-    return convex(out)
+    for p, n in tris:
+        q = tuple((c[2], c[1], c[0]) for c in p)
+        m = tuple((c[2], c[1], c[0]) for c in n)
+        out.append(((q[0], q[2], q[1]), (m[0], m[2], m[1])))
+    return out
+
+
+def _fw_quad(out, p0, p1, p2, p3):
+    """mesh.c's mb_quad: four corners of their own, the face's normal (p1 - p0 by p3 - p0), triangles 0 1 2 and
+    0 2 3."""
+    n = cross(sub(p1, p0), sub(p3, p0))
+    l = math.sqrt(dot(n, n))
+    n = scale(n, 1 / l) if l > 0 else (0.0, 1.0, 0.0)
+    out.append(((p0, p1, p2), (n, n, n)))
+    out.append(((p0, p2, p3), (n, n, n)))
+
+
+def _fw_box(sx, sy, sz, bottom):
+    """mesh.c's mb_box about the middle: top, +z, -z, +x, -x (and the bottom only if asked: mb_box has none)."""
+    x0, y0, z0, x1, y1, z1 = -sx / 2, -sy / 2, -sz / 2, sx / 2, sy / 2, sz / 2
+    v = ((x0, y0, z0), (x1, y0, z0), (x1, y0, z1), (x0, y0, z1), (x0, y1, z0), (x1, y1, z0), (x1, y1, z1), (x0, y1, z1))
+    out = []
+    _fw_quad(out, v[7], v[6], v[5], v[4])
+    _fw_quad(out, v[3], v[2], v[6], v[7])
+    _fw_quad(out, v[1], v[0], v[4], v[5])
+    _fw_quad(out, v[2], v[1], v[5], v[6])
+    _fw_quad(out, v[0], v[3], v[7], v[4])
+    if bottom:
+        _fw_quad(out, v[0], v[1], v[2], v[3])
+    return out
+
+
+def _fw_quad_idx(out, vs, a, c, d, e):
+    """mesh.c's quad_idx: four of a grid's vertices; two the same (at a pole) make the one triangle."""
+    if a == c or c == d:
+        tri = [(a, d, e)]
+    elif d == e or e == a:
+        tri = [(a, c, d)]
+    else:
+        tri = [(a, c, d), (a, d, e)]
+    for t in tri:
+        out.append((tuple(vs[i][0] for i in t), tuple(vs[i][1] for i in t)))
+
+
+def rbox(size, radius=0.0, steps=1, bottom=True):
+    """Fifth Wheel's rounded box (mesh.c's mb_rbox): a sphere's grid of 4(steps + 1) columns round and
+    2(steps + 1) rows up, each quarter pushed out to its corner of the inner box, its normals the sphere's; the
+    flat top and bottom a quad each. No rounding (steps or radius 0): mb_box, which has no bottom unless asked.
+    bottom no: without the flat bottom."""
+    sx, sy, sz = size[2], size[1], size[0]                  # (Fifth Wheel's axes: x forward, z right)
+    k = int(steps)
+    if k <= 0 or radius <= 0:
+        return _to_model(_fw_box(sx, sy, sz, bool(bottom)))
+    k = min(k, 4)
+    r = radius
+    hx, hy, hz = max(sx / 2 - r, 0.0), max(sy / 2 - r, 0.0), max(sz / 2 - r, 0.0)
+    rows, cols = 2 * (k + 1), 4 * (k + 1)
+    vs, grid = [], [[0] * cols for _ in range(rows)]
+    h = math.pi / 2
+    for t in range(rows):
+        up, u = t > k, t % (k + 1)
+        phi = (0.0 if up else -h) + h * u / k
+        for c in range(cols):
+            q, s = c // (k + 1), c % (k + 1)
+            if (t == 0 or t == rows - 1) and s > 0:
+                grid[t][c] = grid[t][c - s]                 # (the pole: one vertex a quarter)
+                continue
+            a = h * q + h * s / k
+            sxs = 1.0 if q in (0, 3) else -1.0
+            szs = 1.0 if q < 2 else -1.0
+            n = (math.cos(phi) * math.cos(a), math.sin(phi), math.cos(phi) * math.sin(a))
+            if t == 0 or t == rows - 1:
+                n = (0.0, 1.0 if up else -1.0, 0.0)
+            p = (sxs * hx + r * n[0], (hy if up else -hy) + r * n[1], szs * hz + r * n[2])
+            grid[t][c] = len(vs)
+            vs.append((p, n))
+    out = []
+    for t in range(rows - 1):
+        for c in range(cols):
+            nn = (c + 1) % cols
+            _fw_quad_idx(out, vs, grid[t][c], grid[t + 1][c], grid[t + 1][nn], grid[t][nn])
+    top = rows - 1
+    _fw_quad_idx(out, vs, grid[top][3 * (k + 1)], grid[top][2 * (k + 1)], grid[top][k + 1], grid[top][0])
+    if bottom:
+        _fw_quad_idx(out, vs, grid[0][0], grid[0][k + 1], grid[0][2 * (k + 1)], grid[0][3 * (k + 1)])
+    return _to_model(out)
+
+
+def cyl_fw(size, axis, sides, caps="both"):
+    """Fifth Wheel's barrel (mesh.c's mb_cylinder) along the models' axis (x, y or z), its ring round from
+    mb_cylinder's u toward its v (Fifth Wheel's axis + 1 and + 2): the rims' sides with the ring's normals, then
+    the - end's fan and the + end's, flat. Triangles as (corners, normals, which: 'side' or 'end')."""
+    fw_axis = {"x": 2, "y": 1, "z": 0}[axis]
+    fsize = (size[2], size[1], size[0])
+    u, v = (fw_axis + 1) % 3, (fw_axis + 2) % 3
+    radius, half = fsize[u] / 2, fsize[fw_axis] / 2
+    n = max(3, min(24, int(sides)))
+    ring = [[], []]
+    for e in range(2):
+        for i in range(n):
+            a = 6.2831853 * i / n
+            nm, p = [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]
+            nm[u], nm[v] = math.cos(a), math.sin(a)
+            p[fw_axis] = half if e else -half
+            p[u], p[v] = radius * nm[u], radius * nm[v]
+            ring[e].append((tuple(p), tuple(nm)))
+    tris = []
+    for i in range(n):
+        j = (i + 1) % n
+        a, c, d, e = ring[0][i], ring[0][j], ring[1][j], ring[1][i]
+        tris.append(((a[0], c[0], d[0]), (a[1], c[1], d[1]), "side"))
+        tris.append(((a[0], d[0], e[0]), (a[1], d[1], e[1]), "side"))
+    which = {"both": 3, "pos": 1, "neg": 2, "none": 0}[caps]
+    for e in range(2):
+        if not which & (1 if e else 2):
+            continue
+        nm = [0.0, 0.0, 0.0]
+        nm[fw_axis] = 1.0 if e else -1.0
+        nm = tuple(nm)
+        f = [r[0] for r in ring[e]]
+        for i in range(1, n - 1):
+            t = (f[0], f[i], f[i + 1]) if e else (f[0], f[i + 1], f[i])
+            tris.append((t, (nm, nm, nm), "end"))
+    out = []
+    for p, nn, which_ in tris:
+        q = tuple((c[2], c[1], c[0]) for c in p)
+        m = tuple((c[2], c[1], c[0]) for c in nn)
+        out.append(((q[0], q[2], q[1]), (m[0], m[2], m[1]), which_))
+    return out
 
 
 def loft(rings, sides=8, smooth=True, cap=True):

@@ -107,10 +107,10 @@ its centre) and `levels low,medium,high,ultra` (present at those levels only).
 | `box` | `size SX SY SZ`, `bevel B` | a box; `bevel` rounds its edges by B metres (`auto`: a fifth of its smallest half size) |
 | `wedge` | `size`, `bevel`, `front FX FY` | a box whose front (+z) narrows to FX of its width and FY of its height (default 0.25 0.35) |
 | `fin` | `size` | a triangle standing on its base along z, its peak at the back, `size[0]` thick |
-| `cyl` | `size`, `sides N`, `smooth`, `axis x\|y\|z`, `top T` | a barrel along z (or `axis`; `size` stays x, y, z, so its length is the axis' value); `top`: the front end's size as a fraction |
+| `cyl` | `size`, `sides N`, `smooth`, `axis x\|y\|z`, `top T`, `fw`, `ends M`, `caps C` | a barrel along z (or `axis`; `size` stays x, y, z, so its length is the axis' value); `top`: the front end's size as a fraction. `fw yes`: Fifth Wheel's ring (round, its normals the ring's, its ends flat), with `ends M` (the ends' material) and `caps both\|pos\|neg\|none` (which ends are closed: `pos` the + end along the axis) |
 | `cone` | as `cyl`, `top` default 0 | a cone pointing forward (+z, or along `axis`) |
 | `ellipsoid` | `size`, `segments N`, `smooth` | an egg; `segments` around |
-| `rbox` | `size`, `round R`, `steps N` | a box with rounded edges (radius R, N steps) |
+| `rbox` | `size`, `round R`, `steps N`, `bottom` | a box with rounded edges (radius R, N steps, at most 4): Fifth Wheel's, its rounded edges' normals a sphere's; `round 0` or `steps 0` a plain box; `bottom no` leaves out its flat bottom |
 | `wing` | `span S`, `chord C`, `thick T`, `taper K`, `sweep A`, `dihedral A`, `sides N` | a wing reaching out along +x from its root at `at`; mirror it for both |
 | `loft ... end` | `sides`, `smooth`, `cap`; lines `ring Z WIDTH HEIGHT [dx DX] [dy DY]` | ellipses along z, joined (fuselages, bottles, limbs) |
 | `lathe ... end` | `sides`, `smooth`; lines `p RADIUS Y` | a profile turned about y (domes, wheels' hubs, lamps, vases) |
@@ -302,7 +302,7 @@ breaks its game's contract builds, but the game draws it wrongly or refuses it.
 |---|---|---|
 | Echoes of the Void | `data/models/ships.mdl` (linked into ECHOES.EXE) | models `skiff`, `hauler`, `lancer`, `surveyor` (about 12 m long), `station`, `station_b`, `relay`, `outpost`; one node (the root); materials named `hull` (painted), `trim`, `glass`, `metal`, `glow` (the thrust); levels Low, Medium, High; at most 1,000 triangles a level |
 | Fifth Wheel | (as it converts) | wheels as nodes `wheel_fl` ... with `spin x` (and `steer y` at the front); the hitch and kingpin as points that mirror the game's own values (`dgk_model_check_point`) |
-| Pilot Islands | (as it converts) | the propeller as a node with `spin z`; gear contacts and the pilot's `eye` as points; the livery as `paint 0` |
+| Pilot Islands | (as it converts) | the propeller as a node `prop` with `spin z`, its origin the flight data's hub (`def->prop`); gear contacts as points `gear_0` ... in the flight data's order (main gear first, a steerable wheel last; `def->gear_pos`) and the cockpit's `eye` (`def->pilot`), each mirroring the flight data (`dgk_model_check_point`); the livery as `paint 0`; the skydiver, its canopy and the rocket belt's pilot stay drawn in code (they change shape each frame) |
 
 **The simulation never reads a model.** Handling, flight and physics data (masses, wheelbases, hitches, collision)
 stay the game's own code and data, so a replay never depends on an asset. Points may mirror such values for drawing;

@@ -209,10 +209,11 @@ SPECS = {
     "box": dict(PART, size=(3, "n"), bevel=(1, "n")),
     "wedge": dict(PART, size=(3, "n"), bevel=(1, "n"), front=(2, "n")),
     "fin": dict(PART, size=(3, "n")),
-    "cyl": dict(PART, size=(3, "n"), sides=(1, "n"), smooth=(1, "n"), top=(1, "n"), axis=(1, "w")),
+    "cyl": dict(PART, size=(3, "n"), sides=(1, "n"), smooth=(1, "n"), top=(1, "n"), axis=(1, "w"), fw=(1, "n"),
+                ends=(1, "w"), caps=(1, "w")),
     "cone": dict(PART, size=(3, "n"), sides=(1, "n"), smooth=(1, "n"), top=(1, "n"), axis=(1, "w")),
     "ellipsoid": dict(PART, size=(3, "n"), segments=(1, "n"), smooth=(1, "n")),
-    "rbox": dict(PART, size=(3, "n"), round=(1, "n"), steps=(1, "n")),
+    "rbox": dict(PART, size=(3, "n"), round=(1, "n"), steps=(1, "n"), bottom=(1, "n")),
     "wing": dict(PART, span=(1, "n"), chord=(1, "n"), thick=(1, "n"), taper=(1, "n"), sweep=(1, "n"),
                  dihedral=(1, "n"), sides=(1, "n")),
     "mesh": dict(PART, smooth=(1, "n")),
@@ -593,10 +594,24 @@ class Builder:
             axis = p.get("axis", "z")
             if axis not in AXES:
                 raise ModelError(st.where, "axis x|y|z")
-            local = {"z": size, "x": (size[2], size[1], size[0]), "y": (size[0], size[2], size[1])}[axis]
             sides = int(g("sides", 6))
             if sides < 3:
                 raise ModelError(st.where, "sides: at least 3")
+            if kw == "cyl" and bool(g("fw", 0)):         # (Fifth Wheel's ring, its ends' material and caps)
+                across = [size[i] for i in range(3) if i != "xyz".index(axis)]
+                if abs(across[0] - across[1]) > 1e-9:
+                    raise ModelError(st.where, "cyl fw: round (its two sizes across the axis the same)")
+                caps = p.get("caps", "both")
+                if caps not in ("both", "pos", "neg", "none"):
+                    raise ModelError(st.where, "caps both|pos|neg|none (the + end, along the axis, is pos)")
+                ends = p.get("ends")
+                if ends is not None and ends not in self.materials:
+                    raise ModelError(st.where, "no material `%s` (define it with `material %s ...`)" % (ends, ends))
+                return [(c, n, ends if w == "end" else None, None)
+                        for c, n, w in shapes.cyl_fw(size, axis, sides, caps)]
+            if "ends" in p or "caps" in p:
+                raise ModelError(st.where, "`ends` and `caps` go with `fw yes`")
+            local = {"z": size, "x": (size[2], size[1], size[0]), "y": (size[0], size[2], size[1])}[axis]
             tris = shapes.cyl(local, sides, bool(g("smooth", 0)), g("top", 1.0 if kw == "cyl" else 0.0))
             if axis != "z":
                 r = rot_ypr(90, 0, 0) if axis == "x" else rot_ypr(0, 90, 0)
@@ -604,7 +619,7 @@ class Builder:
         elif kw == "ellipsoid":
             tris = shapes.ellipsoid(size, int(g("segments", 8)), bool(g("smooth", 1)))
         elif kw == "rbox":
-            tris = shapes.rbox(size, g("round", 0.0), int(g("steps", 1)))
+            tris = shapes.rbox(size, g("round", 0.0), int(g("steps", 1)), bool(g("bottom", 1)))
         elif kw == "wing":
             for need in ("span", "chord", "thick"):
                 if need not in p:

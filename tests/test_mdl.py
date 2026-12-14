@@ -136,6 +136,24 @@ class Statements(unittest.TestCase):
         self.assertAlmostEqual(max(q[0] for q in front), 0.5, 6)
         self.assertAlmostEqual(max(q[1] for q in front), 0.35, 6)
 
+    def test_rbox_and_cyl_as_fifth_wheel(self):
+        # Fifth Wheel's rbox (mesh.c's mb_rbox): unrounded, mb_box's five faces (no bottom unless asked); rounded
+        # in k steps, a grid of 2(k+1) rows by 4(k+1) columns with its flat top and bottom. Its barrel (`fw yes`):
+        # the ring's sides, then its ends' fans in their own material, as `caps` says.
+        m = build_text(MATS + "model a\nrbox at 0 0 0 size 1 1 2 round 0.2 steps 0,1,2 bottom no,yes,no mat m\n")[0]
+        self.assertEqual([m.tris(i) for i in range(3)], [10, 44, 106])     # (108 with the bottom's quad at 2)
+        m = build_text(MATS + "model a\ncyl at 0 0 0 size 0.4 1 1 axis x sides 8 fw yes ends g caps pos mat m\n")[0]
+        tris = m.nodes[0].levels[0]
+        self.assertEqual(len(tris), 16 + 6)
+        names = [m.materials[t.mat].name for t in tris]
+        self.assertEqual(names.count("g"), 6, "the + end's fan in the `ends` material")
+        self.assertTrue(all(q[0] > 0.19 for t, nm in zip(tris, names) if nm == "g" for q in t.p), "+x's end")
+        for text, words in (("size 0.4 1 2 axis x sides 8 fw yes", "round"), ("sides 8 caps pos", "fw yes"),
+                            ("size 0.4 1 1 axis x sides 8 fw yes caps top", "caps both|pos|neg|none")):
+            with self.assertRaises(ModelError) as e:
+                build_text(MATS + "model a\ncyl at 0 0 0 %s mat m\n" % text)
+            self.assertIn(words, str(e.exception))
+
 
 class Outputs(unittest.TestCase):
     def test_symmetric_keys_at_both_ends(self):
