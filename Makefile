@@ -9,7 +9,7 @@ WARN := -std=gnu99 -Wall -Wextra -Werror
 
 GLOS ?= $(HOME)/GLOS
 TEST_SRCS := tests/test_dgk.c src/app.c src/base.c src/log.c src/mix.c src/test.c src/midi.c src/tune.c src/path.c \
-             src/net.c src/dosmath.c
+             src/net.c src/dosmath.c src/pak.c src/model.c
 
 # MIDPLAY (tools/midplay.c): a MIDI file through dgk/midi.h; on the host into a WAV (and -sweep, every
 # instrument measured), on DOS live (build/dos/MIDPLAY.EXE).
@@ -29,8 +29,16 @@ build/dos/MIDPLAY.EXE: $(MIDPLAY_SRCS) $(wildcard include/dgk/*.h) build/dgk/dos
 midplay: build/midplay
 midplay-dos: build/dos/MIDPLAY.EXE
 .PHONY: test clean FORCE midplay midplay-dos
-test: build/test_dgk
+test: build/test_dgk build/test_models.pak
+	$(Q)python3 tests/test_mdl.py
 	$(Q)build/test_dgk
+
+# The models' tests' pack (tools/mdl), made twice: the same bytes each time (games keep packs' hashes).
+build/test_models.pak: tests/models/test.mdl tools/mdl.py $(wildcard tools/mdl/*.py)
+	@mkdir -p $(dir $@)
+	$(Q)python3 tools/mdl.py build -q tests/models/test.mdl -o $@.again
+	$(Q)python3 tools/mdl.py build -q tests/models/test.mdl -o $@
+	$(Q)cmp $@ $@.again && rm -f $@.again
 
 # The music's and the network's libraries (libs.mk): GLOS's FM driver from GLOS's checkout, ymfm, and ENet.
 build/dgk/host/libdgkmidi.a: FORCE

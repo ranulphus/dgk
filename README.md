@@ -26,6 +26,7 @@ as it is, as it does RetroGPU (DOS-GL, the HAL): no pins (the owner's decision,
 | `dgk/tune.h` | tunes: standard MIDI files (from text by `tools/tune.c`) timed and sent through `dgk/midi.h` ahead of their time, looped or followed by another; each part's volume set while it plays (from Fifth Wheel) |
 | `dgk/net.h` | the network, wherever the game runs: ENet for the game's links and UDP for finding games on the LAN, on GLOS's sockets, the host's, or none on plain DOS; what there is and why not |
 | `dgk/pak.h` | packs: named, CRC-checked sections loaded whole (`tools/pakw.c` writes them) |
+| `dgk/model.h` | authored 3D models: the text format (`docs/models.md`) built by `tools/mdl.py` into packs (or C arrays), turned into the game's frame, posed (nodes, clips) and drawn; `skills/dgk-models` teaches LLM sessions the format |
 | `dgk/path.h` | a file's path on this platform: the game's data and what it writes, named once as DOS would |
 | `dgk/save.h`, `dgk/cfg.h` | saves and settings files, replaced atomically (DOS's `rename` does not overwrite) |
 | `dgk/replay.h` | recorded input per tick and a state hash a second |

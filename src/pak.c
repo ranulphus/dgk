@@ -57,6 +57,41 @@ int dgk_pak_load(dgk_pak *p, const char *path)
     return 0;
 }
 
+int dgk_pak_load_mem(dgk_pak *p, const void *data, uint32_t size)
+{
+    uint32_t i;
+    memset(p, 0, sizeof *p);
+    if (size < 32 || !(p->data = (uint8_t *)malloc(size))) {
+        dgk_log("FW-ERROR pack in memory: %u bytes", (unsigned)size);
+        return -1;
+    }
+    memcpy(p->data, data, size);
+    if (memcmp(p->data, "DGKP", 4) || (p->data[4] | p->data[5] << 8) != DGK_PAK_MAJOR || rd32(p->data + 16) != size) {
+        dgk_log("FW-ERROR pack in memory: not a version %d pack of %u bytes", DGK_PAK_MAJOR, (unsigned)size);
+        dgk_pak_free(p);
+        return -1;
+    }
+    p->size = size;
+    p->nsections = rd32(p->data + 8);
+    p->seed = rd32(p->data + 24);
+    if (rd32(p->data + 12) + p->nsections * 16u > p->size ||
+        dgk_crc32(0, p->data + rd32(p->data + 12), p->nsections * 16u) != rd32(p->data + 20)) {
+        dgk_log("FW-ERROR pack in memory: bad section table");
+        dgk_pak_free(p);
+        return -1;
+    }
+    p->table = (const uint32_t *)(p->data + rd32(p->data + 12));
+    for (i = 0; i < p->nsections; i++) {
+        uint32_t off = p->table[i * 4 + 1], sz = p->table[i * 4 + 2];
+        if (off + sz > p->size || dgk_crc32(0, p->data + off, sz) != p->table[i * 4 + 3]) {
+            dgk_log("FW-ERROR pack in memory: section %u damaged", (unsigned)i);
+            dgk_pak_free(p);
+            return -1;
+        }
+    }
+    return 0;
+}
+
 void dgk_pak_free(dgk_pak *p)
 {
     free(p->data);

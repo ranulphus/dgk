@@ -9,7 +9,9 @@
 #include "dgk/path.h"
 #include "dgk/log.h"
 #include "dgk/vec.h"
+#include "dgk/model.h"
 #include <math.h>
+#include <stdlib.h>
 #include "plat.h"
 #include <stdio.h>
 #include <string.h>
@@ -522,6 +524,147 @@ static void error_lines(void)
           "warnings, other tags and an -ERROR past the tag are not");
 }
 
+/* ---- Models (dgk/model.h; the pack made by tools/mdl from tests/models/test.mdl) --------------------------- */
+
+static float wheel_roll(const dgk_models *lib, const char *wheel, float fwd_out[3])
+{
+    const dgk_model *m = dgk_model_find(lib, "cart");
+    dgk_model_pose p;
+    float world[DGK_MODEL_NODES_MAX][12], top[3] = { 0, 0.3f, 0 }, model_fwd[3] = { 0, 0, 1 }, at[3], d = 0;
+    int w = dgk_model_node_index(m, wheel), k;
+    dgk_model_pose_rest(m, &p);
+    p.hint[w] = 90;                     /* a quarter turn, rolling forward */
+    dgk_model_pose_world(m, &p, world);
+    /* the wheel's top (in the model's terms, turned into the game's), after the turn: where it went from the hub */
+    for (k = 0; k < 3; k++)
+        at[k] = lib->basis[k * 3 + 1] * top[1];
+    for (k = 0; k < 3; k++)
+        fwd_out[k] = world[w][k * 3] * at[0] + world[w][k * 3 + 1] * at[1] + world[w][k * 3 + 2] * at[2];
+    /* it should point forward: the game's forward is the basis' third column */
+    for (k = 0; k < 3; k++) {
+        float want = lib->basis[k * 3 + 2] * model_fwd[2] * 0.3f;
+        d = fabsf(fwd_out[k] - want) > d ? fabsf(fwd_out[k] - want) : d;
+    }
+    return d;
+}
+
+static void models(void)
+{
+    static const float fw_basis[9] = { 0, 0, 1, 0, 1, 0, 1, 0, 0 };     /* right -> +z, up -> +y, forward -> +x */
+    const char *path = "build/test_models.pak";
+    dgk_models lib, fw, mem;
+    const dgk_model *cart, *walker;
+    const dgk_model_mesh *ms;
+    float out[3];
+    int crate, k;
+    CHECK(dgk_models_load(&lib, path, NULL) == 0, "%s didn't load (make test makes it)", path);
+    if (!lib.nmodels)
+        return;
+    cart = dgk_model_find(&lib, "cart");
+    walker = dgk_model_find(&lib, "walker");
+    CHECK(cart && walker && dgk_model_find(&lib, "shapes") && !dgk_model_find(&lib, "nothing"), "models by name");
+    if (!cart || !walker)
+        return;
+    CHECK(cart->nnodes == 6 && cart->npoints == 3 && cart->nmaterials == 4, "cart: %u nodes, %u points, %u materials",
+          (unsigned)cart->nnodes, (unsigned)cart->npoints, (unsigned)cart->nmaterials);
+    CHECK(dgk_model_node_index(cart, "wheel_fl") > 0 && dgk_model_node_index(cart, "wheel_br") > 0, "mirrored nodes");
+    CHECK(cart->budget[0] == 300 && cart->budget[3] == 900, "budgets %u %u", (unsigned)cart->budget[0],
+          (unsigned)cart->budget[3]);
+    crate = dgk_model_node_index(cart, "crate");
+    CHECK(crate > 0 && cart->nodes[crate].hidden, "the crate hidden");
+    CHECK(dgk_model_mesh_at(cart, crate, 0) == NULL && dgk_model_mesh_at(cart, crate, 1) != NULL,
+          "the crate from Medium up only");
+    ms = dgk_model_mesh_at(cart, 0, 3);
+    CHECK(ms && ms->nidx % 3 == 0 && ms->nruns >= 2, "the body's mesh");
+    if (ms) {                           /* every triangle wound outward: its winding's normal along its corners' */
+        uint32_t t, bad = 0;
+        for (t = 0; t < ms->nidx; t += 3) {
+            const float *a = ms->v[ms->idx[t]].pos, *b = ms->v[ms->idx[t + 1]].pos, *c = ms->v[ms->idx[t + 2]].pos;
+            float u[3], w[3], n[3];
+            for (k = 0; k < 3; k++) {
+                u[k] = b[k] - a[k];
+                w[k] = c[k] - a[k];
+            }
+            n[0] = u[1] * w[2] - u[2] * w[1];
+            n[1] = u[2] * w[0] - u[0] * w[2];
+            n[2] = u[0] * w[1] - u[1] * w[0];
+            if (n[0] * ms->v[ms->idx[t]].nrm[0] + n[1] * ms->v[ms->idx[t]].nrm[1] + n[2] * ms->v[ms->idx[t]].nrm[2] <= 0)
+                bad++;
+        }
+        CHECK(bad == 0, "%u of %u triangles wound inward", (unsigned)bad, (unsigned)(ms->nidx / 3));
+    }
+    {
+        float hitch[3] = { 0, 0.5f, -1.6f }, wrong[3] = { 0, 0.5f, 1.6f };
+        CHECK(dgk_model_check_point(cart, "hitch", hitch, 0.001f) == 0, "the hitch where the game has it");
+        CHECK(dgk_model_check_point(cart, "hitch", wrong, 0.001f) == -1, "a hitch elsewhere reported");
+        CHECK(dgk_model_point_find(cart, "lamp_l") && dgk_model_point_find(cart, "lamp_l")->pos[0] < 0, "lamp_l left");
+    }
+    CHECK(wheel_roll(&lib, "wheel_fr", out) < 1e-4f && wheel_roll(&lib, "wheel_fl", out) < 1e-4f,
+          "a wheel spun +90 rolls forward (the models' frame): top now at %.3f %.3f %.3f", out[0], out[1], out[2]);
+    {                                   /* a clip: symmetric, smooth, blended */
+        dgk_model_pose p;
+        int walk = dgk_model_clip_index(walker, "walk"), tl = dgk_model_node_index(walker, "thigh_l"),
+            tr = dgk_model_node_index(walker, "thigh_r");
+        CHECK(walk >= 0 && tl > 0 && tr > 0, "the walk and its thighs");
+        dgk_model_pose_rest(walker, &p);
+        dgk_model_pose_clip(walker, &p, walk, 0, 1);
+        CHECK(fabsf(p.ang[tl][1] - 25) < 1e-4f && fabsf(p.ang[tr][1] + 25) < 1e-4f,
+              "at 0: left thigh %.2f, right %.2f (half a cycle behind)", p.ang[tl][1], p.ang[tr][1]);
+        dgk_model_pose_rest(walker, &p);
+        dgk_model_pose_clip(walker, &p, walk, 1.125f, 1);
+        CHECK(fabsf(p.ang[tl][1] - 12.5f) < 1e-3f, "at 1.125 (looped, smooth): %.3f", p.ang[tl][1]);
+        dgk_model_pose_rest(walker, &p);
+        dgk_model_pose_clip(walker, &p, walk, 0, 0.5f);
+        CHECK(fabsf(p.ang[tl][1] - 12.5f) < 1e-4f, "half blended: %.3f", p.ang[tl][1]);
+        dgk_model_pose_rest(walker, &p);
+        dgk_model_pose_clip(walker, &p, walk, 0.5f, 1);
+        CHECK(fabsf(p.root[1] - 0.02f) < 1e-4f, "the root's bob %.4f", p.root[1]);
+    }
+    /* the same pack in a right-handed game's frame (Fifth Wheel's: +x forward, +z right): a mirror at load */
+    CHECK(dgk_models_load(&fw, path, fw_basis) == 0 && fw.mirror, "loaded in Fifth Wheel's frame (a mirror)");
+    if (fw.nmodels) {
+        const dgk_model *fc = dgk_model_find(&fw, "cart");
+        const dgk_model_mesh *fm = dgk_model_mesh_at(fc, 0, 3);
+        const dgk_model_point *lamp = dgk_model_point_find(fc, "lamp_l");
+        CHECK(wheel_roll(&fw, "wheel_fr", out) < 1e-4f && wheel_roll(&fw, "wheel_fl", out) < 1e-4f,
+              "a wheel spun +90 rolls forward in the game's frame too: top at %.3f %.3f %.3f", out[0], out[1], out[2]);
+        CHECK(lamp && lamp->pos[2] < 0 && lamp->pos[0] > 1.4f, "lamp_l on the game's left (-z), forward (+x)");
+        if (fm && ms) {
+            uint32_t t, bad = 0;
+            for (t = 0; t < fm->nidx; t += 3) {
+                const float *a = fm->v[fm->idx[t]].pos, *b = fm->v[fm->idx[t + 1]].pos, *c = fm->v[fm->idx[t + 2]].pos;
+                float u[3], w[3], n[3];
+                for (k = 0; k < 3; k++) {
+                    u[k] = b[k] - a[k];
+                    w[k] = c[k] - a[k];
+                }
+                n[0] = u[1] * w[2] - u[2] * w[1];
+                n[1] = u[2] * w[0] - u[0] * w[2];
+                n[2] = u[0] * w[1] - u[1] * w[0];
+                if (n[0] * fm->v[fm->idx[t]].nrm[0] + n[1] * fm->v[fm->idx[t]].nrm[1] +
+                    n[2] * fm->v[fm->idx[t]].nrm[2] <= 0)
+                    bad++;
+            }
+            CHECK(bad == 0, "mirrored: %u triangles wound inward", (unsigned)bad);
+        }
+        dgk_models_free(&fw);
+    }
+    {                                   /* the same from memory (a pack linked in) */
+        FILE *f = fopen(path, "rb");
+        static uint8_t buf[1 << 20];
+        size_t n = f ? fread(buf, 1, sizeof buf, f) : 0;
+        if (f)
+            fclose(f);
+        CHECK(n > 0 && dgk_models_load_mem(&mem, buf, (uint32_t)n, NULL) == 0 && mem.nmodels == lib.nmodels &&
+              !memcmp(mem.verts, lib.verts, sizeof(dgk_model_vertex)), "loaded from memory");
+        if (mem.nmodels)
+            dgk_models_free(&mem);
+        buf[100] ^= 1;
+        CHECK(dgk_models_load_mem(&mem, buf, (uint32_t)n, NULL) == -1, "a damaged pack refused");
+    }
+    dgk_models_free(&lib);
+}
+
 int main(void)
 {
     loop_input();
@@ -534,6 +677,7 @@ int main(void)
     tunes();
     paths();
     network();
+    models();
     printf("test_dgk: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }
