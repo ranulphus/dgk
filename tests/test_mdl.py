@@ -148,7 +148,10 @@ class Statements(unittest.TestCase):
         names = [m.materials[t.mat].name for t in tris]
         self.assertEqual(names.count("g"), 6, "the + end's fan in the `ends` material")
         self.assertTrue(all(q[0] > 0.19 for t, nm in zip(tris, names) if nm == "g" for q in t.p), "+x's end")
-        for text, words in (("size 0.4 1 2 axis x sides 8 fw yes", "round"), ("sides 8 caps pos", "fw yes"),
+        disc = build_text(MATS + "model a\ncyl at 0 0 0 size 0 1 1 axis x sides 8 fw yes caps pos mat m\n")[0]
+        self.assertEqual(disc.tris(0), 6, "a disc: its + cap's fan alone")
+        for text, words in (("size 0.4 1 2 axis x sides 8 fw yes", "round"), ("size 0 1 1 axis x sides 8", "positive"),
+                            ("sides 8 caps pos", "fw yes"),
                             ("size 0.4 1 1 axis x sides 8 fw yes caps top", "caps both|pos|neg|none")):
             with self.assertRaises(ModelError) as e:
                 build_text(MATS + "model a\ncyl at 0 0 0 %s mat m\n" % text)

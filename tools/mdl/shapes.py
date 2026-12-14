@@ -363,7 +363,7 @@ def cyl_fw(size, axis, sides, caps="both"):
             p[u], p[v] = radius * nm[u], radius * nm[v]
             ring[e].append((tuple(p), tuple(nm)))
     tris = []
-    for i in range(n):
+    for i in range(n if half > 0 else 0):           # (no length: mb_cylinder makes no sides, its caps alone)
         j = (i + 1) % n
         a, c, d, e = ring[0][i], ring[0][j], ring[1][j], ring[1][i]
         tris.append(((a[0], c[0], d[0]), (a[1], c[1], d[1]), "side"))

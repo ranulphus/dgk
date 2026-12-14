@@ -581,7 +581,11 @@ class Builder:
         def g(name, default):
             return at_level(p, name, level, default)
         size = g("size", (1.0, 1.0, 1.0))
-        if any(v <= 0 for v in size) if isinstance(size, tuple) else False:
+        # (a Fifth Wheel barrel may be a flat disc: no length along its axis, its caps alone)
+        disc = kw == "cyl" and bool(g("fw", 0)) and isinstance(size, tuple)
+        flat_ok = ["xyz".index(p.get("axis", "z"))] if disc and p.get("axis", "z") in AXES else []
+        bad = isinstance(size, tuple) and any(v < 0 or (v == 0 and i not in flat_ok) for i, v in enumerate(size))
+        if bad:
             raise ModelError(st.where, "`%s` size must be positive (full sizes, in metres)" % kw)
         tris = None
         if kw in ("box", "wedge"):

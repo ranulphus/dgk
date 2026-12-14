@@ -107,7 +107,7 @@ its centre) and `levels low,medium,high,ultra` (present at those levels only).
 | `box` | `size SX SY SZ`, `bevel B` | a box; `bevel` rounds its edges by B metres (`auto`: a fifth of its smallest half size) |
 | `wedge` | `size`, `bevel`, `front FX FY` | a box whose front (+z) narrows to FX of its width and FY of its height (default 0.25 0.35) |
 | `fin` | `size` | a triangle standing on its base along z, its peak at the back, `size[0]` thick |
-| `cyl` | `size`, `sides N`, `smooth`, `axis x\|y\|z`, `top T`, `fw`, `ends M`, `caps C` | a barrel along z (or `axis`; `size` stays x, y, z, so its length is the axis' value); `top`: the front end's size as a fraction. `fw yes`: Fifth Wheel's ring (round, its normals the ring's, its ends flat), with `ends M` (the ends' material) and `caps both\|pos\|neg\|none` (which ends are closed: `pos` the + end along the axis) |
+| `cyl` | `size`, `sides N`, `smooth`, `axis x\|y\|z`, `top T`, `fw`, `ends M`, `caps C` | a barrel along z (or `axis`; `size` stays x, y, z, so its length is the axis' value); `top`: the front end's size as a fraction. `fw yes`: Fifth Wheel's ring (round, its normals the ring's, its ends flat), with `ends M` (the ends' material) and `caps both\|pos\|neg\|none` (which ends are closed: `pos` the + end along the axis); its length may be 0 (a flat disc: its caps alone) |
 | `cone` | as `cyl`, `top` default 0 | a cone pointing forward (+z, or along `axis`) |
 | `ellipsoid` | `size`, `segments N`, `smooth` | an egg; `segments` around |
 | `rbox` | `size`, `round R`, `steps N`, `bottom` | a box with rounded edges (radius R, N steps, at most 4): Fifth Wheel's, its rounded edges' normals a sphere's; `round 0` or `steps 0` a plain box; `bottom no` leaves out its flat bottom |
