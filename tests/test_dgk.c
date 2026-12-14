@@ -580,6 +580,7 @@ static void models(void)
         uint32_t t, bad = 0;
         for (t = 0; t < ms->nidx; t += 3) {
             const float *a = ms->v[ms->idx[t]].pos, *b = ms->v[ms->idx[t + 1]].pos, *c = ms->v[ms->idx[t + 2]].pos;
+            const float *vn = ms->v[ms->idx[t]].nrm;
             float u[3], w[3], n[3];
             for (k = 0; k < 3; k++) {
                 u[k] = b[k] - a[k];
@@ -588,7 +589,7 @@ static void models(void)
             n[0] = u[1] * w[2] - u[2] * w[1];
             n[1] = u[2] * w[0] - u[0] * w[2];
             n[2] = u[0] * w[1] - u[1] * w[0];
-            if (n[0] * ms->v[ms->idx[t]].nrm[0] + n[1] * ms->v[ms->idx[t]].nrm[1] + n[2] * ms->v[ms->idx[t]].nrm[2] <= 0)
+            if (n[0] * vn[0] + n[1] * vn[1] + n[2] * vn[2] <= 0)
                 bad++;
         }
         CHECK(bad == 0, "%u of %u triangles wound inward", (unsigned)bad, (unsigned)(ms->nidx / 3));
@@ -665,6 +666,42 @@ static void models(void)
     dgk_models_free(&lib);
 }
 
+static void put32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)v, p[1] = (uint8_t)(v >> 8), p[2] = (uint8_t)(v >> 16), p[3] = (uint8_t)(v >> 24);
+}
+
+/* Packs whose sizes would wrap 32 bits past the checks: refused before anything outside them is read. */
+static void pak_wrap(void)
+{
+    static uint8_t b[64];
+    dgk_pak p;
+    memcpy(b, "DGKP", 4);
+    b[4] = DGK_PAK_MAJOR;
+    put32(b + 16, sizeof b);
+    /* a table of 0x10000000 sections at 32: 16 bytes each wrap to 0 (its CRC of nothing, 0, matches) */
+    put32(b + 8, 0x10000000u);
+    put32(b + 12, 32);
+    put32(b + 20, 0);
+    CHECK(dgk_pak_load_mem(&p, b, sizeof b) == -1, "a section table whose size wraps refused");
+    /* one section at 0xfffffff0 of 0x20 bytes: their sum wraps to 0x10, inside the pack */
+    memset(b + 32, 0, 32);
+    put32(b + 8, 1);
+    memcpy(b + 32, "TEST", 4);
+    put32(b + 36, 0xfffffff0u);
+    put32(b + 40, 0x20);
+    put32(b + 20, dgk_crc32(0, b + 32, 16));
+    CHECK(dgk_pak_load_mem(&p, b, sizeof b) == -1, "a section whose end wraps refused");
+    /* the same pack with the section where it belongs: loaded */
+    put32(b + 36, 48);
+    put32(b + 40, 16);
+    put32(b + 44, dgk_crc32(0, b + 48, 16));
+    put32(b + 20, dgk_crc32(0, b + 32, 16));
+    CHECK(dgk_pak_load_mem(&p, b, sizeof b) == 0 &&
+          dgk_pak_section(&p, DGK_FOURCC('T', 'E', 'S', 'T'), NULL) == p.data + 48, "the pack mended: loaded");
+    dgk_pak_free(&p);
+}
+
 int main(void)
 {
     loop_input();
@@ -678,6 +715,7 @@ int main(void)
     paths();
     network();
     models();
+    pak_wrap();
     printf("test_dgk: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }
