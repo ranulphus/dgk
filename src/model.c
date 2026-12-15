@@ -2,6 +2,7 @@
 #include "dgk/model.h"
 #include "dgk/log.h"
 #include <math.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -37,6 +38,21 @@ static void mat_mul(const float *a, const float *b, float *out)
         for (j = 0; j < 3; j++)
             r[i * 3 + j] = a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j];
     memcpy(out, r, sizeof r);
+}
+
+static float mat_det(const float *P)
+{
+    return P[0] * (P[4] * P[8] - P[5] * P[7]) - P[1] * (P[3] * P[8] - P[5] * P[6]) + P[2] * (P[3] * P[7] - P[4] * P[6]);
+}
+
+/* Whether a pack's vertices (MVTX) and indices (MIDX) can be used where they are: a little-endian machine whose
+ * dgk_model_vertex is the record's 36 bytes, and the sections aligned for floats */
+static int usable_in_place(const uint8_t *vtx, const uint8_t *idx)
+{
+    static const uint32_t one = 1;
+    return *(const uint8_t *)&one == 1 && sizeof(dgk_model_vertex) == 36 && offsetof(dgk_model_vertex, nrm) == 12 &&
+           offsetof(dgk_model_vertex, uv) == 24 && offsetof(dgk_model_vertex, rgba) == 32 && vtx && idx &&
+           !((uintptr_t)vtx & 3) && !((uintptr_t)idx & 1);
 }
 
 /* P m P^T: a rotation in the models' frame, turned into the game's */
@@ -101,8 +117,10 @@ void dgk_models_free(dgk_models *lib)
     free(lib->models);
     free(lib->nodes);
     free(lib->meshes);
-    free(lib->verts);
-    free(lib->idx);
+    if (lib->own_geometry) {
+        free(lib->verts);
+        free(lib->idx);
+    }
     free(lib->runs);
     free(lib->materials);
     free(lib->points);
@@ -142,7 +160,7 @@ static int decode(dgk_models *lib, const char *what, const float basis[9])
          (mdls.size - 16) / 100 == rd32(mdls.p + 8),
          "FW-ERROR models %s: not version %d models", what, DGK_MODEL_FORMAT);
     memcpy(lib->basis, P, sizeof lib->basis);
-    det = P[0] * (P[4] * P[8] - P[5] * P[7]) - P[1] * (P[3] * P[8] - P[5] * P[6]) + P[2] * (P[3] * P[7] - P[4] * P[6]);
+    det = mat_det(P);
     lib->mirror = det < 0;
     nmodels = rd32(mdls.p + 8);
     nnodes = nod.size / 108;
@@ -158,10 +176,9 @@ static int decode(dgk_models *lib, const char *what, const float basis[9])
     nkeys = key.size / 16;
     ntex = tex.size / 20;
     NEED(ALLOC(lib->models, nmodels) && ALLOC(lib->nodes, nnodes) && ALLOC(lib->meshes, nmeshes) &&
-         ALLOC(lib->verts, nverts) && ALLOC(lib->idx, nidx) && ALLOC(lib->runs, nruns) &&
-         ALLOC(lib->materials, nmats) && ALLOC(lib->points, npts) && ALLOC(lib->boxes, nboxes) &&
-         ALLOC(lib->clips, nclips) && ALLOC(lib->tracks, ntracks) && ALLOC(lib->keys, nkeys) &&
-         ALLOC(lib->textures, ntex) && ALLOC(lib->node_axis, nnodes),
+         ALLOC(lib->runs, nruns) && ALLOC(lib->materials, nmats) && ALLOC(lib->points, npts) &&
+         ALLOC(lib->boxes, nboxes) && ALLOC(lib->clips, nclips) && ALLOC(lib->tracks, ntracks) &&
+         ALLOC(lib->keys, nkeys) && ALLOC(lib->textures, ntex) && ALLOC(lib->node_axis, nnodes),
          "FW-ERROR models %s: out of memory", what);
     lib->nmodels = nmodels;
     lib->nmeshes = nmeshes;
@@ -172,28 +189,59 @@ static int decode(dgk_models *lib, const char *what, const float basis[9])
              (unsigned)aosize, (unsigned)nverts);
         lib->ao = ao;
     }
-    /* vertices into the game's frame; triangles turned when the basis mirrors */
-    for (i = 0; i < nverts; i++) {
-        const uint8_t *r = vtx.p + i * 36;
-        dgk_model_vertex *v = &lib->verts[i];
-        for (k = 0; k < 3; k++) {
-            v->pos[k] = rdf(r + k * 4);
-            v->nrm[k] = rdf(r + 12 + k * 4);
+    /* Vertices into the game's frame; triangles turned when one of the two frames mirrors. B: the frame the pack's
+     * vertices are in (MBAS, mdl.py build --basis; else the models' own); Q = P B^T turns them into the game's.
+     * They stay in the pack where nothing needs turning, or where the pack is the lib's own (turned there). */
+    {
+        uint32_t bsize = 0;
+        const uint8_t *bas = (const uint8_t *)dgk_pak_section(&lib->pak, DGK_FOURCC('M', 'B', 'A', 'S'), &bsize);
+        float B[9], Bt[9], Q[9];
+        int same = 1, flip;
+        NEED(!bas || bsize == 36, "FW-ERROR models %s: MBAS of %u bytes", what, (unsigned)bsize);
+        for (k = 0; k < 9; k++)
+            B[k] = bas ? rdf(bas + k * 4) : ident[k];
+        NEED(fabsf(fabsf(mat_det(B)) - 1) < 1e-4f, "FW-ERROR models %s: MBAS not a basis", what);
+        for (k = 0; k < 9; k++) {
+            same &= P[k] == B[k];
+            Bt[k] = B[(k % 3) * 3 + k / 3];
         }
-        v->uv[0] = rdf(r + 24);
-        v->uv[1] = rdf(r + 28);
-        memcpy(v->rgba, r + 32, 4);
-        mat_vec(P, v->pos, v->pos);
-        mat_vec(P, v->nrm, v->nrm);
+        if (bas)
+            mat_mul(P, Bt, Q);
+        else
+            memcpy(Q, P, sizeof Q);
+        flip = (det < 0) != (mat_det(B) < 0);
+        if (usable_in_place(vtx.p, idx.p) && (same || lib->pak.owned)) {
+            lib->verts = (dgk_model_vertex *)(uintptr_t)vtx.p;      /* (written only when the pack is the lib's) */
+            lib->idx = (uint16_t *)(uintptr_t)idx.p;
+        } else {
+            NEED(ALLOC(lib->verts, nverts) && ALLOC(lib->idx, nidx), "FW-ERROR models %s: out of memory", what);
+            lib->own_geometry = 1;
+            for (i = 0; i < nverts; i++) {
+                const uint8_t *r = vtx.p + i * 36;
+                dgk_model_vertex *v = &lib->verts[i];
+                for (k = 0; k < 3; k++) {
+                    v->pos[k] = rdf(r + k * 4);
+                    v->nrm[k] = rdf(r + 12 + k * 4);
+                }
+                v->uv[0] = rdf(r + 24);
+                v->uv[1] = rdf(r + 28);
+                memcpy(v->rgba, r + 32, 4);
+            }
+            for (i = 0; i < nidx; i++)
+                lib->idx[i] = (uint16_t)(idx.p[i * 2] | idx.p[i * 2 + 1] << 8);
+        }
+        if (!same)
+            for (i = 0; i < nverts; i++) {
+                mat_vec(Q, lib->verts[i].pos, lib->verts[i].pos);
+                mat_vec(Q, lib->verts[i].nrm, lib->verts[i].nrm);
+            }
+        if (flip)
+            for (i = 0; i + 2 < nidx; i += 3) {
+                uint16_t t = lib->idx[i + 1];
+                lib->idx[i + 1] = lib->idx[i + 2];
+                lib->idx[i + 2] = t;
+            }
     }
-    for (i = 0; i < nidx; i++)
-        lib->idx[i] = (uint16_t)(idx.p[i * 2] | idx.p[i * 2 + 1] << 8);
-    if (lib->mirror)
-        for (i = 0; i + 2 < nidx; i += 3) {
-            uint16_t t = lib->idx[i + 1];
-            lib->idx[i + 1] = lib->idx[i + 2];
-            lib->idx[i + 2] = t;
-        }
     for (i = 0; i < nruns; i++) {
         lib->runs[i].material = rd32(run.p + i * 12);
         lib->runs[i].first = rd32(run.p + i * 12 + 4);
@@ -406,6 +454,14 @@ int dgk_models_load_mem(dgk_models *lib, const void *data, uint32_t size, const 
 {
     memset(lib, 0, sizeof *lib);
     if (dgk_pak_load_mem(&lib->pak, data, size) != 0)
+        return -1;
+    return decode(lib, "(linked in)", basis);
+}
+
+int dgk_models_open_mem(dgk_models *lib, const void *data, uint32_t size, const float basis[9])
+{
+    memset(lib, 0, sizeof *lib);
+    if (dgk_pak_open_mem(&lib->pak, data, size) != 0)
         return -1;
     return decode(lib, "(linked in)", basis);
 }

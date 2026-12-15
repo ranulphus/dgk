@@ -308,7 +308,7 @@ breaks its game's contract builds, but the game draws it wrongly or refuses it.
 | game | file | contract |
 |---|---|---|
 | Echoes of the Void | `data/models/ships.mdl` (linked into ECHOES.EXE) | models `skiff`, `hauler`, `lancer`, `surveyor` (about 12 m long), `station`, `station_b`, `relay`, `outpost`; one node (the root); materials named `hull` (painted), `trim`, `glass`, `metal`, `glow` (the thrust, drawn 255 170 90 by its strength), the lit ones with `texture panels` (Echoes' own panel lines, Medium and up); levels Low, Medium, High and Ultra (Ultra as High until a model has its own); at most 1,000 triangles a level |
-| Fifth Wheel | `data/models/vehicles.mdl` (linked into FWHEEL.EXE) | models `tractor` (the root its chassis; `wheel_fl` and `wheel_fr` with `steer y`, holding `tyre_fl` and `tyre_fr` with `spin x`; `wheel_bl` and `wheel_br` with `spin x`; `cab` and `big` (hidden) at the cab's sway pivot, each holding `*_body` (paint 0), `*_rainbow` (hidden: LOW's rainbow), `*_parts` and its decals `*_stripes`, `*_flames`, `*_lightning`, `*_stars` (hidden); the point `hitch`), `trailer_box`, `trailer_flatbed`, `trailer_tank` (`wheel_l1` ... `wheel_r3` with `spin x`; the point `kingpin` at the origin), `car`, `van`, `bus`, `box_lorry`, `farm_tractor` (paint 0; `wheel_bl` ... with `spin x`); the hitch, the axles and the kingpin mirroring vehicle.h's `RIG_*` (checked at load); paint 1 the big cab's sleeper; levels Low, Medium, High the models setting's 0, 1, 2 (Ultra as High); their parts `rbox` and `cyl ... fw yes` (its mesh.c's builders) |
+| Fifth Wheel | `data/models/vehicles.mdl` (linked into FWHEEL.EXE) | models `tractor` (the root its chassis; `wheel_fl` and `wheel_fr` with `steer y`, holding `tyre_fl` and `tyre_fr` with `spin x`; `wheel_bl` and `wheel_br` with `spin x`; `cab` and `big` (hidden) at the cab's sway pivot, each holding `*_body` (paint 0), `*_rainbow` (hidden: LOW's rainbow), `*_parts` and its decals `*_stripes`, `*_flames`, `*_lightning`, `*_stars` (hidden); the point `hitch`), `trailer_box`, `trailer_flatbed`, `trailer_tank` (`wheel_l1` ... `wheel_r3` with `spin x`; the point `kingpin` at the origin), `car`, `van`, `bus`, `box_lorry`, `farm_tractor` (paint 0; `wheel_bl` ... with `spin x`); the hitch, the axles and the kingpin mirroring vehicle.h's `RIG_*` (checked at load); paint 1 the big cab's sleeper; levels Low, Medium, High the models setting's 0, 1, 2 (Ultra as High); their parts `rbox` and `cyl ... fw yes` (its mesh.c's builders); built `--basis 0,0,1,0,1,0,1,0,0` and opened in place (`dgk_models_open_mem`) |
 | Pilot Islands | `data/models/aircraft.mdl` (linked into PILOTIS.EXE) | models `biplane`, `monoplane`, `lightjet`, `hangglider` (data/vehicles' names); the propeller as the node `prop` with `spin z` at its hub (none on the jet and the glider); points `gear_0` ... in the flight data's order and `eye`, mirroring the vehicle's gear and cockpit eye (checked at load and by its tests); the livery as `paint 0`; levels Low, Medium, High (Ultra as High); at most 800, 1,600, 2,400 triangles; the skydiver, its canopy and the rocket belt's pilot stay drawn in code |
 
 **The simulation never reads a model.** Handling, flight and physics data (masses, wheelbases, hitches, collision)
@@ -350,14 +350,20 @@ end
 ## The tool
 
 ```
-python3 tools/mdl.py build FILE.mdl... [-o OUT.PAK] [--c OUT.c --symbol NAME] [--preview DIR] [--gltf DIR] [-q]
+python3 tools/mdl.py build FILE.mdl... [-o OUT.PAK] [--c OUT.c --symbol NAME] [--basis B] [--preview DIR] [--gltf DIR] [-q]
 python3 tools/mdl.py check FILE.mdl...                  the report only
 python3 tools/mdl.py preview FILE.mdl... --out DIR [--look echoes|pi|fw]   the pictures only
 python3 tools/mdl.py import FILE.gltf|.glb|.obj -o OUT.mdl [--name NAME] [--budget L,M,H,U] [--scale S]
 ```
 
 - `build` writes a pack (`-o`, loaded by `dgk_models_load`) and/or a C array (`--c`, loaded by
-  `dgk_models_load_mem`), the same bytes from the same text on any machine (games may keep a hash of their packs).
+  `dgk_models_load_mem` or `dgk_models_open_mem`), the same bytes from the same text on any machine (games may keep a
+  hash of their packs).
+- `--basis B` (nine numbers, the game's basis as the game loads with it, below) makes the vertices and triangles in
+  the game's frame (the section `MBAS` says which), so a game loading with that basis uses them where they are: for
+  a linked-in pack on DOS, no copy (exact for a basis of 0s and 1s and -1s, as the games' are). Nodes, points, boxes
+  and clips stay in the models' frame, turned at load as ever. Loaded with another basis, the vertices are turned
+  from the one they were made in.
 - `--gltf DIR` writes each model as glTF, to view in any viewer or open in Blender.
 - `import` turns glTF 2.0 (`.gltf`, `.glb`; from Blender or a library) or OBJ+MTL into this text: nodes kept (named
   `[a-z0-9_]`, at most 64: the smallest merged), empties made points, materials given roles (colour, glow, glass,
@@ -391,6 +397,13 @@ the models'), Fifth Wheel `{0,0,1, 0,1,0, 1,0,0}` (+x forward, +z right), Pilot 
 forward). A basis that mirrors flips every triangle's winding at load; poses still mean the same (a wheel spun +90
 rolls forward in every game).
 
+`dgk_models_load_mem` copies a linked-in pack; `dgk_models_open_mem` uses it where it is (it must outlive the
+`dgk_models`, and is never written). The vertices and indices (`lib.verts`, `lib.idx`, each mesh's) are the pack's
+own where they need no turning (the models' frame and no basis, or a pack made with the game's `--basis`), turned
+where they lie when the pack is the lib's own (loaded from a file or copied), and otherwise the lib's copies. A
+DOS game keeps a linked pack's megabytes once: Fifth Wheel's vehicles (450 KB) build with `--basis` and open in
+place.
+
 ## Drawing (dgk/modelrender.h)
 
 Two layers, so a game can take as much of dgk's drawing as suits it:
@@ -420,7 +433,7 @@ count from that model's first. Floats are IEEE 32-bit.
 
 | section | record | fields |
 |---|---|---|
-| `MDLS` | 16 + 100 a model | header: format major (1), minor (0), models, 0. A model: name; first node, nodes; first point, points; first clip, clips; first material, materials; first texture, textures; budget[4]; min[3], max[3], centre[3], radius (floats) |
+| `MDLS` | 16 + 100 a model | header: format major (1), minor (0; 1 with `MVAO`, 2 with `MBAS`), models, 0. A model: name; first node, nodes; first point, points; first clip, clips; first material, materials; first texture, textures; budget[4]; min[3], max[3], centre[3], radius (floats) |
 | `MNOD` | 108 | name; parent (signed, -1 the root); flags (1 hidden); hint (0 none, 1 spin, 2 steer, 3 scale); hint axis[3] (float); channel; far (float); pivot[3]; rotation[9] (row-major, floats); mesh[4] (signed, -1 none); first box, boxes |
 | `MMSH` | 24 | first vertex, vertices, first index, indices, first run, runs |
 | `MRUN` | 12 | material, first index (within the mesh's), index count |
@@ -434,6 +447,7 @@ count from that model's first. Floats are IEEE 32-bit.
 | `MKEY` | 16 | time; yaw, pitch, roll (or the root's offset) (floats) |
 | `MTEX` | 20 | name; width, height; offset, size into `MTXD` (RGBA bytes, rows top first) |
 | `MVAO` | 1 | (format 1.1, only where `ao` is used) each vertex's baked shading, in `MVTX`'s order: the light kept, 255 open |
+| `MBAS` | 36 | (format 1.2, only with `--basis`) the basis `MVTX` and `MIDX` were made in (nine floats, row-major): positions and normals turned by it, triangles' second and third corners swapped where it mirrors |
 | `MTXD`, `MSTR` | bytes | textures' pixels; names |
 
 A newer minor version only adds fields at records' ends or new sections; a reader refuses another major version.

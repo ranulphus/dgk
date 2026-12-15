@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """mdl.py - dgk's models (docs/models.md): the text format built into packs, checked, previewed; others imported.
 
-  mdl.py build FILE.mdl... [-o OUT.PAK] [--c OUT.c --symbol NAME] [--preview DIR] [--gltf DIR] [-q]
+  mdl.py build FILE.mdl... [-o OUT.PAK] [--c OUT.c --symbol NAME] [--basis B] [--preview DIR] [--gltf DIR] [-q]
+                                           --basis B: the game's basis (nine numbers, as dgk_models_load takes
+                                           it): the vertices made in the game's frame (dgk_models_open_mem)
   mdl.py check FILE.mdl...                  the report only (budgets, sizes, warnings)
   mdl.py preview FILE.mdl... --out DIR [--look echoes|pi|fw]   pictures: each model from four sides at each level,
                                            its clips' frames; --look: lit as that game lights it
@@ -46,7 +48,8 @@ def main(argv):
     i = 0
     while i < len(args):
         a = args[i]
-        if a in ("-o", "--c", "--symbol", "--preview", "--gltf", "--out", "--name", "--budget", "--scale", "--look"):
+        if a in ("-o", "--c", "--symbol", "--basis", "--preview", "--gltf", "--out", "--name", "--budget", "--scale",
+                 "--look"):
             if i + 1 >= len(args):
                 sys.stderr.write("mdl: %s needs a value\n" % a)
                 return 1
@@ -80,7 +83,14 @@ def main(argv):
         if cmd in ("build", "check") and "-q" not in opts:
             report(models)
         if cmd == "build":
-            data = pack.build_pack(models)
+            basis = None
+            if "--basis" in opts:
+                try:
+                    basis = pack.basis_check([float(x) for x in opts["--basis"].split(",")])
+                except ValueError as e:
+                    sys.stderr.write("mdl: --basis %s: %s\n" % (opts["--basis"], e))
+                    return 1
+            data = pack.build_pack(models, basis)
             if "-o" in opts:
                 if os.path.dirname(opts["-o"]):
                     os.makedirs(os.path.dirname(opts["-o"]), exist_ok=True)

@@ -50,7 +50,32 @@ def _mesh(tris, materials):
     return verts, idx, runs
 
 
-def build_pack(models):
+def basis_check(basis):
+    """A game's basis (row-major, its columns the game's directions of the models' right, up and forward, as
+    dgk_models_load takes it): nine numbers, a rotation or a mirror. Raises ValueError."""
+    if len(basis) != 9:
+        raise ValueError("a basis is nine numbers")
+    for i in range(3):
+        for j in range(3):
+            dot = sum(basis[k * 3 + i] * basis[k * 3 + j] for k in range(3))
+            if abs(dot - (1 if i == j else 0)) > 1e-6:
+                raise ValueError("the basis's columns are not at right angles, each of length 1")
+    return [f32(x) for x in basis]
+
+
+def _det(b):
+    return (b[0] * (b[4] * b[8] - b[5] * b[7]) - b[1] * (b[3] * b[8] - b[5] * b[6]) +
+            b[2] * (b[3] * b[7] - b[4] * b[6]))
+
+
+def _turn(b, v):
+    """b v in float32, as model.c's mat_vec sums it: exact where b is 0s and 1s and -1s."""
+    return tuple(f32(b[k * 3] * v[0] + b[k * 3 + 1] * v[1] + b[k * 3 + 2] * v[2]) for k in range(3))
+
+
+def build_pack(models, basis=None):
+    """The pack's bytes. basis: the game's (basis_check); its vertices are made in the game's frame (MBAS, format
+    1.2), so a game loading the pack with the same basis uses them where they are (dgk_models_open_mem)."""
     S = Strings()
     mdls, nods, mshs, runs, vtx, idx, mats, pnts, boxs, clps, trks, keys, texs, txd = ([] for _ in range(14))
     aos = bytearray()                       # (format 1.1) MVAO: a byte a vertex, if any model bakes shading
@@ -82,8 +107,12 @@ def build_pack(models):
                 for mat, first, count in rn:
                     runs.append(struct.pack("<3I", mat, first, count))
                 for p, nn, uv, rgba, ao in verts:
+                    if basis:
+                        p, nn = _turn(basis, p), _turn(basis, nn)
                     vtx.append(struct.pack("<8f4B", *(p + nn + uv + rgba)))
                     aos.append(255 if ao is None else ao)
+                if basis and _det(basis) < 0:
+                    ix = [ix[t + (0, 2, 1)[c]] for t in range(0, len(ix), 3) for c in range(3)]
                 idx.extend(ix)
                 nverts += len(verts)
                 mesh_ids.append(mid)
@@ -115,13 +144,14 @@ def build_pack(models):
     if len(idx_bytes) % 4:
         idx_bytes += b"\0\0"
     baked = any(a != 255 for a in aos)
+    minor = 2 if basis else 1 if baked else FORMAT_MINOR
     sections = [
-        (b"MDLS", struct.pack("<4I", FORMAT_MAJOR, 1 if baked else FORMAT_MINOR, len(models), 0) + b"".join(mdls)),
+        (b"MDLS", struct.pack("<4I", FORMAT_MAJOR, minor, len(models), 0) + b"".join(mdls)),
         (b"MNOD", b"".join(nods)), (b"MMSH", b"".join(mshs)), (b"MRUN", b"".join(runs)),
         (b"MVTX", b"".join(vtx)), (b"MIDX", idx_bytes), (b"MMAT", b"".join(mats)), (b"MPNT", b"".join(pnts)),
         (b"MSHD", b"".join(boxs)), (b"MCLP", b"".join(clps)), (b"MTRK", b"".join(trks)), (b"MKEY", b"".join(keys)),
         (b"MTEX", b"".join(texs)), (b"MTXD", b"".join(txd)), (b"MSTR", bytes(S.data)),
-    ] + ([(b"MVAO", bytes(aos))] if baked else [])
+    ] + ([(b"MVAO", bytes(aos))] if baked else []) + ([(b"MBAS", struct.pack("<9f", *basis))] if basis else [])
     return pak(sections)
 
 

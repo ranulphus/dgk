@@ -135,8 +135,8 @@ typedef struct dgk_models {
     dgk_model_node *nodes;
     dgk_model_mesh *meshes;
     uint32_t nmeshes;
-    dgk_model_vertex *verts;
-    uint16_t *idx;
+    dgk_model_vertex *verts;            /* every mesh's vertices and indices: in the pack itself where they need */
+    uint16_t *idx;                      /* no turning, or the pack is the lib's own; else the lib's copies */
     dgk_model_run *runs;
     dgk_model_material *materials;
     dgk_model_point *points;
@@ -147,12 +147,17 @@ typedef struct dgk_models {
     dgk_model_texture *textures;
     uint8_t *node_axis;                 /* (inside: each node's hint axis in the models' terms, 0 x 1 y 2 z) */
     const uint8_t *ao;                  /* (inside: MVAO, a byte a vertex, in the pack; or NULL) */
+    int own_geometry;                   /* (inside: verts and idx are the lib's copies, freed with it) */
 } dgk_models;
 
 /* Loads a pack of models (0, or -1 with a logged reason), turned into the game's frame: basis, row-major, its
  * columns the game's directions of the model's right, up and forward (NULL: the models' own frame). */
 int  dgk_models_load(dgk_models *lib, const char *path, const float basis[9]);
 int  dgk_models_load_mem(dgk_models *lib, const void *data, uint32_t size, const float basis[9]);
+/* The same from a pack linked in, used where it is: no copy of it, and none of its vertices when they need no
+ * turning (a pack built with the game's basis, mdl.py build --basis; or no basis). The data must outlive the lib
+ * and is never written. For a DOS game: the pack's megabytes once, not two or three times. */
+int  dgk_models_open_mem(dgk_models *lib, const void *data, uint32_t size, const float basis[9]);
 void dgk_models_free(dgk_models *lib);
 
 const dgk_model *dgk_model_find(const dgk_models *lib, const char *name);    /* NULL if none */

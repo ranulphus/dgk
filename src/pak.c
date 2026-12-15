@@ -51,7 +51,9 @@ int dgk_pak_load(dgk_pak *p, const char *path)
     fseek(f, 0, SEEK_END);
     n = ftell(f);
     fseek(f, 0, SEEK_SET);
-    if (n < 32 || !(p->data = (uint8_t *)malloc((size_t)n)) || fread(p->data, 1, (size_t)n, f) != (size_t)n) {
+    if (n >= 32 && (p->data = (uint8_t *)malloc((size_t)n)) != NULL)
+        p->owned = 1;
+    if (n < 32 || !p->data || fread(p->data, 1, (size_t)n, f) != (size_t)n) {
         fclose(f);
         dgk_pak_free(p);
         dgk_log("FW-ERROR pack %s: cannot read", path);
@@ -73,6 +75,7 @@ int dgk_pak_load_mem(dgk_pak *p, const void *data, uint32_t size)
         return -1;
     }
     memcpy(p->data, data, size);
+    p->owned = 1;
     if (check(p, size, "in memory")) {
         dgk_pak_free(p);
         return -1;
@@ -80,9 +83,25 @@ int dgk_pak_load_mem(dgk_pak *p, const void *data, uint32_t size)
     return 0;
 }
 
+int dgk_pak_open_mem(dgk_pak *p, const void *data, uint32_t size)
+{
+    memset(p, 0, sizeof *p);
+    if (!data || size < 32) {
+        dgk_log("FW-ERROR pack in memory: %u bytes", (unsigned)size);
+        return -1;
+    }
+    p->data = (uint8_t *)(uintptr_t)data;            /* (read, never written: check and dgk_pak_section only) */
+    if (check(p, size, "in memory")) {
+        memset(p, 0, sizeof *p);
+        return -1;
+    }
+    return 0;
+}
+
 void dgk_pak_free(dgk_pak *p)
 {
-    free(p->data);
+    if (p->owned)
+        free(p->data);
     memset(p, 0, sizeof *p);
 }
 

@@ -29,7 +29,7 @@ build/dos/MIDPLAY.EXE: $(MIDPLAY_SRCS) $(wildcard include/dgk/*.h) build/dgk/dos
 midplay: build/midplay
 midplay-dos: build/dos/MIDPLAY.EXE
 .PHONY: test clean FORCE midplay midplay-dos
-test: build/test_dgk build/test_models.pak
+test: build/test_dgk build/test_models.pak build/test_models_fw.pak
 	$(Q)python3 tests/test_mdl.py
 	$(Q)build/test_dgk
 
@@ -39,6 +39,11 @@ build/test_models.pak: tests/models/test.mdl tools/mdl.py $(wildcard tools/mdl/*
 	$(Q)python3 tools/mdl.py build -q tests/models/test.mdl -o $@.again
 	$(Q)python3 tools/mdl.py build -q tests/models/test.mdl -o $@
 	$(Q)cmp $@ $@.again && rm -f $@.again
+
+# The same made in Fifth Wheel's frame (mdl.py build --basis): its vertices used where they are.
+build/test_models_fw.pak: tests/models/test.mdl tools/mdl.py $(wildcard tools/mdl/*.py)
+	@mkdir -p $(dir $@)
+	$(Q)python3 tools/mdl.py build -q tests/models/test.mdl --basis 0,0,1,0,1,0,1,0,0 -o $@
 
 # The music's and the network's libraries (libs.mk): GLOS's FM driver from GLOS's checkout, ymfm, and ENet.
 build/dgk/host/libdgkmidi.a: FORCE

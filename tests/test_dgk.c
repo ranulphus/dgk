@@ -550,6 +550,42 @@ static float wheel_roll(const dgk_models *lib, const char *wheel, float fwd_out[
     return d;
 }
 
+/* Two libs' meshes the same: vertices (positions and normals equal as numbers: a turned -0 is 0), indices */
+static int same_geometry(const dgk_models *a, const dgk_models *b)
+{
+    uint32_t i, j;
+    int k;
+    if (a->nmeshes != b->nmeshes)
+        return 0;
+    for (i = 0; i < a->nmeshes; i++) {
+        const dgk_model_mesh *p = &a->meshes[i], *q = &b->meshes[i];
+        if (p->nv != q->nv || p->nidx != q->nidx || memcmp(p->idx, q->idx, p->nidx * sizeof *p->idx))
+            return 0;
+        for (j = 0; j < p->nv; j++) {
+            for (k = 0; k < 3; k++)
+                if (p->v[j].pos[k] != q->v[j].pos[k] || p->v[j].nrm[k] != q->v[j].nrm[k])
+                    return 0;
+            if (memcmp(p->v[j].uv, q->v[j].uv, sizeof p->v[j].uv) || memcmp(p->v[j].rgba, q->v[j].rgba, 4))
+                return 0;
+        }
+    }
+    return 1;
+}
+
+static int inside(const void *p, const void *buf, size_t n)
+{
+    return (const uint8_t *)p >= (const uint8_t *)buf && (const uint8_t *)p < (const uint8_t *)buf + n;
+}
+
+static size_t slurp(const char *path, uint8_t *buf, size_t cap)
+{
+    FILE *f = fopen(path, "rb");
+    size_t n = f ? fread(buf, 1, cap, f) : 0;
+    if (f)
+        fclose(f);
+    return n;
+}
+
 static void models(void)
 {
     static const float fw_basis[9] = { 0, 0, 1, 0, 1, 0, 1, 0, 0 };     /* right -> +z, up -> +y, forward -> +x */
@@ -653,17 +689,41 @@ static void models(void)
         dgk_models_free(&fw);
     }
     {                                   /* the same from memory (a pack linked in) */
-        FILE *f = fopen(path, "rb");
-        static uint8_t buf[1 << 20];
-        size_t n = f ? fread(buf, 1, sizeof buf, f) : 0;
-        if (f)
-            fclose(f);
+        static uint8_t buf[1 << 20], fwbuf[1 << 20];
+        const char *fwpath = "build/test_models_fw.pak";
+        size_t n = slurp(path, buf, sizeof buf), fn = slurp(fwpath, fwbuf, sizeof fwbuf);
+        dgk_models fb;
         CHECK(n > 0 && dgk_models_load_mem(&mem, buf, (uint32_t)n, NULL) == 0 && mem.nmodels == lib.nmodels &&
               !memcmp(mem.verts, lib.verts, sizeof(dgk_model_vertex)), "loaded from memory");
         if (mem.nmodels)
             dgk_models_free(&mem);
+        /* used where it is (dgk_models_open_mem): no copy of the pack, nor of its vertices in the models' frame */
+        CHECK(dgk_models_open_mem(&mem, buf, (uint32_t)n, NULL) == 0 && !mem.own_geometry &&
+              inside(mem.verts, buf, n) && inside(mem.idx, buf, n) && same_geometry(&mem, &lib), "used in place");
+        if (mem.nmodels)
+            dgk_models_free(&mem);
+        /* turned into Fifth Wheel's frame: in a pack of the lib's own, there; in one linked in, into copies */
+        CHECK(dgk_models_load(&fw, path, fw_basis) == 0 && !fw.own_geometry && inside(fw.verts, fw.pak.data,
+              fw.pak.size), "a loaded pack's vertices turned where they are");
+        CHECK(dgk_models_open_mem(&mem, buf, (uint32_t)n, fw_basis) == 0 && mem.own_geometry &&
+              same_geometry(&mem, &fw), "a linked pack's vertices turned into copies, the pack not written");
+        if (mem.nmodels)
+            dgk_models_free(&mem);
+        /* made in Fifth Wheel's frame (mdl.py build --basis, MBAS): used where they are, the same vertices */
+        CHECK(fn > 0 && dgk_models_open_mem(&fb, fwbuf, (uint32_t)fn, fw_basis) == 0 && fb.mirror &&
+              !fb.own_geometry && inside(fb.verts, fwbuf, fn) && same_geometry(&fb, &fw),
+              "%s made in the game's frame, used in place", fwpath);
+        if (fb.nmodels)
+            dgk_models_free(&fb);
+        CHECK(dgk_models_open_mem(&fb, fwbuf, (uint32_t)fn, NULL) == 0 && same_geometry(&fb, &lib),
+              "%s turned back into the models' frame", fwpath);
+        if (fb.nmodels)
+            dgk_models_free(&fb);
+        if (fw.nmodels)
+            dgk_models_free(&fw);
         buf[100] ^= 1;
-        CHECK(dgk_models_load_mem(&mem, buf, (uint32_t)n, NULL) == -1, "a damaged pack refused");
+        CHECK(dgk_models_load_mem(&mem, buf, (uint32_t)n, NULL) == -1 &&
+              dgk_models_open_mem(&mem, buf, (uint32_t)n, NULL) == -1, "a damaged pack refused");
     }
     dgk_models_free(&lib);
 }
