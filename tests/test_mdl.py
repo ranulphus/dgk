@@ -280,6 +280,18 @@ class Look(unittest.TestCase):
                     self.assertAlmostEqual(n[0], c[0] / r, places=6)   # the sides: smooth, round
         self.assertTrue(side and cap)
 
+    def test_split(self):
+        m = build_text("material m rgb 1 2 3\nmodel a\nsplit 0,1,2\nbox at 0 0 0 size 2 1 4 mat m\n")[0]
+        self.assertEqual([m.tris(i) for i in range(4)], [12, 48, 192, 192])
+        self.assertEqual(m.box[:2], ((-1.0, -0.5, -2.0), (1.0, 0.5, 2.0)))
+        edges = {}                                       # (closed: every edge of the split box used twice)
+        for t in m.nodes[0].levels[2]:
+            for i in range(3):
+                e = tuple(sorted((tuple(round(c, 9) for c in t.p[i]), tuple(round(c, 9) for c in t.p[(i + 1) % 3]))))
+                edges[e] = edges.get(e, 0) + 1
+        self.assertEqual(set(edges.values()), {2})
+        self.assertRaises(lang.ModelError, build_text, "material m rgb 1 2 3\nmodel a\nsplit 4\nbox at 0 0 0 size 1 1 1 mat m\n")
+
     def test_shine(self):
         m = build_text("material m rgb 1 2 3 shine 0.6\nmodel a\nbox at 0 0 0 size 1 1 1 mat m\n")[0]
         self.assertAlmostEqual(m.materials[0].glint, 0.6)

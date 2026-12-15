@@ -176,7 +176,8 @@ def evaluate(expr, env, where):
     return v
 
 
-RESERVED = set(BLOCKS) | {"key", "end", "use", "let", "model", "material", "texture", "budget", "ao", "point", "shadow",
+RESERVED = set(BLOCKS) | {"key", "end", "use", "let", "model", "material", "texture", "budget", "ao", "split", "point",
+                          "shadow",
                           "collide", "ring", "p", "v", "f", "box", "wedge", "fin", "cyl", "cone", "ellipsoid", "rbox",
                           "wing", "root"}
 BOOLS = {"yes": 1.0, "no": 0.0, "on": 1.0, "off": 0.0, "true": 1.0, "false": 0.0}
@@ -310,6 +311,32 @@ class Ctx:
                    self.mirrored, self.up)
 
 
+def split4(tris):
+    """Each triangle as four (its edges' midpoints): the same shape, more corners for baked shading to vary across.
+    Every edge is halved, so neighbours meet without cracks. Normals and texture coordinates go between their
+    corners'; the winding stays."""
+    def mid(a, b):
+        return tuple((x + y) / 2.0 for x, y in zip(a, b))
+
+    def mid_n(a, b):
+        s = add(a, b)
+        return unit(s) if dot(s, s) > 1e-24 else a
+
+    out = []
+    for t in tris:
+        p, n, uv = t.p, t.n, t.uv
+        mp = [mid(p[i], p[(i + 1) % 3]) for i in range(3)]
+        mn = [mid_n(n[i], n[(i + 1) % 3]) for i in range(3)]
+        mu = [mid(uv[i], uv[(i + 1) % 3]) for i in range(3)] if uv else None
+        for a, b, c in ((("p", 0), ("m", 0), ("m", 2)), (("m", 0), ("p", 1), ("m", 1)),
+                        (("m", 2), ("m", 1), ("p", 2)), (("m", 0), ("m", 1), ("m", 2))):
+            pick = lambda k: ((p, n, uv) if k[0] == "p" else (mp, mn, mu))
+            ps, ns, us = zip(*[(pick(k)[0][k[1]], pick(k)[1][k[1]], pick(k)[2][k[1]] if pick(k)[2] else None)
+                               for k in (a, b, c)])
+            out.append(Tri(ps, ns, us if uv else uv, t.mat))
+    return out
+
+
 def crease(tris, angle):
     """A part's corner normals made again: smooth across faces meeting at under `angle` degrees, a hard edge where
     they meet at more (each corner the mean of the face normals around its point within the angle, each weighted by
@@ -400,6 +427,14 @@ class Builder:
                 self.model.ao_radius = evaluate(st.args[1], self.model_env, st.where)
             if not 0 <= self.model.ao <= 1 or self.model.ao_radius < 0:
                 raise ModelError(st.where, "ao: a strength 0 to 1, a radius of 0 or more")
+            return
+        if kw == "split":
+            if len(st.args) != 1:
+                raise ModelError(st.where, "split L,M,H,U: each level's triangles split into four this many times (0 to 3)")
+            vals = [int(v) for v in levels_of(st.args[0], self.model_env, st.where)]
+            if any(not 0 <= v <= 3 for v in vals):
+                raise ModelError(st.where, "split: 0 to 3 a level (each one makes four triangles of one)")
+            self.model.split = vals
             return
         if kw == "budget":
             if len(st.args) != 1:
@@ -492,7 +527,7 @@ class Builder:
         elif kw in SPECS and kw in ("box", "wedge", "fin", "cyl", "cone", "ellipsoid", "rbox", "wing", "mesh",
                                     "loft", "lathe", "extrude"):
             self.part(st, ctx, env)
-        elif kw in ("model", "material", "texture", "budget", "ao", "clip"):
+        elif kw in ("model", "material", "texture", "budget", "ao", "split", "clip"):
             raise ModelError(st.where, "`%s` belongs at the top of a model, not inside a block" % kw)
         else:
             raise ModelError(st.where, "unknown statement `%s`" % kw)
@@ -824,6 +859,10 @@ class Builder:
         if m is None:
             return
         self.clips()
+        for n in m.nodes:                   # (split: finer triangles where a level asks, before the shading's bake)
+            for level in range(LEVELS):
+                for _ in range(m.split[level]):
+                    n.levels[level] = split4(n.levels[level])
         used = []                           # (the Material objects the parts took when they were made)
         for n in m.nodes:
             for lv in n.levels:

@@ -103,6 +103,7 @@ class Model:
         self.textures = []
         self.budget = None                  # triangles a level, or None
         self.ao, self.ao_radius = 0.0, 0.0  # baked shading (ao.py): its strength, how far it looks (0: by size)
+        self.split = [0] * LEVELS           # each level's triangles split into four this many times (finer shading)
         self.warnings = []
 
     def node_index(self, name):

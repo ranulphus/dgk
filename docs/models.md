@@ -75,6 +75,7 @@ before the first model are shared by all the file's models. Blocks (`node`, `mir
 |---|---|
 | `model NAME` | starts a model (names: letters, digits, `_`) |
 | `budget L,M,H,U` | triangles allowed at each level; a model over it is an error |
+| `split L,M,H,U` | each level's triangles split into four this many times (0 to 3): the same shape with more corners, so baked shading follows it (Ultra: `split 0,0,0,1`); every edge is halved, so no cracks |
 | `ao STRENGTH [RADIUS]` | shading baked in: corners hemmed in by the model darken, by up to STRENGTH (0 to 1), looking RADIUS metres around (default by the model's size); a material's `ao S` sets its own |
 | `let NAME = EXPR` | a variable, usable in any number that follows |
 | `material NAME ...` | a material (below) |
@@ -333,7 +334,7 @@ the game checks them at load.
 - **Spaces in expressions.** `-w / 2` is three values; write `-w/2`.
 - **Baked shading on big faces.** `ao` is kept a vertex at a time, so a large flat face with corners only at its
   edges can't darken in its middle. Where it matters (High and Ultra), give the part more vertices (more `sides`,
-  `segments`, a `loft`'s rings).
+  `segments`, a `loft`'s rings) or `split` the level.
 
 ```mdl
 # fails: a wing put centrally inside a mirror, its node named by side on the plane
