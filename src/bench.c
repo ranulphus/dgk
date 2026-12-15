@@ -48,7 +48,7 @@ static void field(char *out, size_t n, const char *s)
 
 void dgk_bench_run(const char *prog, const char *ver)
 {
-    char line[400], impl[64], card[64];
+    char line[400], impl[64], card[64], timer[16];
     uint32_t seed = dgk_crc32(0, &total_us, sizeof total_us) ^ (uint32_t)dgk_now_us();
     snprintf(run_id, sizeof run_id, "%08lx", (unsigned long)dgk_crc32(seed, prog, strlen(prog)));
     snprintf(prog_name, sizeof prog_name, "%s", prog);
@@ -66,16 +66,21 @@ void dgk_bench_run(const char *prog, const char *ver)
     field(impl, sizeof impl, (const char *)glGetString(GL_VERSION));
     field(card, sizeof card, (const char *)glGetString(GL_RENDERER));
 #endif
+    {
+        /* The timer: what dgk's clock reads (dgk_now_us). On DOS DOS-GL's clock, its source's first word ("tsc", or
+         * "uclock" on a CPU without one or under DGL_CLOCK=uclock), as GLOSBench's own records name it. */
+#ifdef DGK_DOS
+        const char *src = dglClockSource(NULL);
+        size_t n = src ? strcspn(src, " (") : 0;
+        snprintf(timer, sizeof timer, "%.*s", (int)(n ? n : 6), n ? src : "uclock");
+#else
+        snprintf(timer, sizeof timer, "clock_gettime");
+#endif
+    }
     snprintf(line, sizeof line,
              "H run=%s prog=%s ver=%s build=%s tag=L api=opengl impl=%s card=%s mode=%s vsync=0 submit=arrays "
              "timer=%s cpu_mhz=0 tex_kb=0 quick=0",
-             run_id, prog_name, ver, ver, impl, card, mode,
-#ifdef DGK_DOS
-             "uclock"
-#else
-             "clock_gettime"
-#endif
-    );
+             run_id, prog_name, ver, ver, impl, card, mode, timer);
     emit(line);
 }
 

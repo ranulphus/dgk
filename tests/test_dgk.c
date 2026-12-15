@@ -364,7 +364,8 @@ static void paths(void)
     CHECK(!strcmp(dgk_path(DGK_USER, "GAME.CFG"), "game.cfg"), "user here: %s", dgk_path(DGK_USER, "GAME.CFG"));
     dgk_path_dir(DGK_DATA, "build/data");
     dgk_path_dir(DGK_USER, "/tmp/x");
-    CHECK(!strcmp(dgk_path(DGK_DATA, "WORLD.PAK"), "build/data/WORLD.PAK"), "data: %s", dgk_path(DGK_DATA, "WORLD.PAK"));
+    CHECK(!strcmp(dgk_path(DGK_DATA, "WORLD.PAK"), "build/data/WORLD.PAK"), "data: %s",
+          dgk_path(DGK_DATA, "WORLD.PAK"));
     CHECK(!strcmp(dgk_path(DGK_USER, "CAREER.DAT"), "/tmp/x/career.dat"), "user: %s", dgk_path(DGK_USER, "CAREER.DAT"));
     dgk_path_dir(DGK_DATA, NULL);
     dgk_path_dir(DGK_USER, NULL);

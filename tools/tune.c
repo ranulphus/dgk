@@ -562,7 +562,8 @@ int main(int argc, char **argv)
         snprintf(name, sizeof name, "%s", base ? base + 1 : argv[i]);
         name[strcspn(name, ".")] = 0;
         if (with_parts)
-            fprintf(c, "    { \"%s\", tune%d, sizeof tune%d, tune%d_parts, %d },\n", name, n, n, n, nparts_of[n & 1023]);
+            fprintf(c, "    { \"%s\", tune%d, sizeof tune%d, tune%d_parts, %d },\n", name, n, n, n,
+                    nparts_of[n & 1023]);
         else
             fprintf(c, "    { \"%s\", tune%d, sizeof tune%d },\n", name, n, n);
     }
