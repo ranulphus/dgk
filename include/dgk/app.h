@@ -132,6 +132,9 @@ void dgk_mouse_cursor(int show);          /* the system's pointer over the windo
 void dgk_text_input(int on);
 void dgk_service(void);                   /* give SDL (and its audio thread) a turn */
 void dgk_service_if_due(void);            /* the same, if 8 ms have passed since the last */
-uint64_t dgk_now_us(void);                 /* microseconds, never back (a platform clock's step back: none) */
+/* Microseconds, never back (a platform clock's step back: none). On DOS the CPU's counter through DOS-GL's clock:
+ * time anything from this, never DJGPP's uclock, gettimeofday or the BIOS tick, which stand still under GLOS while
+ * the program is inside a GLOS call that holds its interrupts (its NET waits: EV11's hang, 2026-12-15). */
+uint64_t dgk_now_us(void);
 
 #endif

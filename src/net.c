@@ -125,7 +125,8 @@ int dgk_udp_send(int s, uint32_t addr, int port, const void *data, int n)
     return (int)sendto(s, data, (size_t)n, 0, (struct sockaddr *)&to, sizeof to);
 }
 
-/* Readable within ms? (select: GLOS has no poll; on DOS in slices, dgk serviced between) */
+#ifndef __DJGPP__
+/* Readable within ms? (select; on DOS no select at all: dgk_udp_recv tries again by dgk's clock) */
 static int readable(int s, int ms)
 {
     int left = ms > 0 ? ms : 0;
@@ -144,6 +145,7 @@ static int readable(int s, int ms)
             return r > 0;
     }
 }
+#endif
 
 int dgk_udp_recv(int s, void *data, int max, uint32_t *addr, int *port, int ms)
 {
@@ -152,11 +154,30 @@ int dgk_udp_recv(int s, void *data, int max, uint32_t *addr, int *port, int ms)
     ssize_t n;
     if (s < 0)
         return -1;
+#ifdef __DJGPP__
+    {   /* (2026-12-15) No select on DOS: DJGPP's select times its wait by uclock, which stands still under GLOS while
+         * the program is inside a GLOS call (each of select's readiness checks is one), so a 4 ms wait lasted until
+         * GLOS gave the VM its owed ticks, about a second (EV11's hang). The socket doesn't block: tried until ms is
+         * up by dgk's clock, dgk serviced between. */
+        uint64_t until = dgk_now_us() + (uint64_t)(ms > 0 ? ms : 0) * 1000;
+        for (;;) {
+            n = recvfrom(s, data, (size_t)max, 0, (struct sockaddr *)&from, &fl);
+            if (n >= 0)
+                break;
+            if (errno != EAGAIN && errno != EWOULDBLOCK)
+                return -1;
+            if (ms <= 0 || dgk_now_us() >= until)
+                return 0;
+            BETWEEN();
+        }
+    }
+#else
     if (ms > 0 && !readable(s, ms))
         return 0;
     n = recvfrom(s, data, (size_t)max, 0, (struct sockaddr *)&from, &fl);
     if (n < 0)
         return errno == EAGAIN || errno == EWOULDBLOCK ? 0 : -1;
+#endif
     if (addr)
         *addr = ntohl(from.sin_addr.s_addr);
     if (port)

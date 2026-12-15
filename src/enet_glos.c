@@ -2,11 +2,13 @@
  * library (libs.mk's dos: libdgknet.a). ENet's own unix.c with what GLOS hasn't: no sendmsg or recvmsg (a send's
  * buffers gathered into one datagram for sendto; recvfrom with MSG_TRUNC, which returns a datagram's own length,
  * so a cut one is seen), no poll (select), no listen or accept (ENet's hosts are UDP alone), and the time from
- * DJGPP's uclock (gettimeofday is the BIOS tick's). Adapted from ENet 1.3.18's unix.c (MIT, Copyright (c)
+ * dgk's clock (DJGPP's uclock and gettimeofday count the BIOS tick, which stands still while GLOS's NET calls
+ * wait). Adapted from ENet 1.3.18's unix.c (MIT, Copyright (c)
  * 2002-2024 Lee Salzman: third_party/enet); it came to dgk from Echoes of the Void (its EV11). dgk_net_start
  * checks that GLOS answers with its UDP before ENet creates a host. */
 #ifdef __DJGPP__
 
+#include <stdint.h>
 #include <string.h>
 #include <time.h>
 #include <errno.h>
@@ -32,17 +34,18 @@ enet_uint32 enet_host_random_seed(void)
     return (enet_uint32)time(NULL) ^ (enet_uint32)uclock();
 }
 
-/* (2026-11-27) Held, never back: uclock reads a tick (54.9 ms) behind when the PIT has wrapped before IRQ 0
- * counted it (3 or 4 times a minute), as RetroGPU's sys_time_us says; ENet's round trips and resends want a
- * clock that only goes on (Fifth Wheel's review). */
+/* (2026-12-15) dgk's clock (dgk_now_us: the CPU's counter through DOS-GL's clock, never back), not DJGPP's uclock.
+ * uclock counts the BIOS tick, and under GLOS a program's NET calls wait on the system VM's thread with the
+ * program's interrupts held, so no tick reaches the VM while one waits: uclock stood still while ENet waited on
+ * it. A host keeping its ticks to ENet's time (Echoes' EV11 on two GLOS PCs) then waited ever longer, a frame every
+ * ~6 s, and looked hung. The CPU's counter runs on through the waits. DOS's network already needs dgk's loop
+ * (net.c's BETWEEN), so dgk's clock is there. (Before: uclock held never back, it read a tick behind 3 or 4 times
+ * a minute: Fifth Wheel's review, 2026-11-27; dgk_now_us is held never back too.) */
+extern uint64_t dgk_now_us(void);
+
 static enet_uint32 now_ms(void)
 {
-    static uclock_t last;
-    uclock_t t = uclock();
-    if (t < last)
-        t = last;
-    last = t;
-    return (enet_uint32)(t * 1000 / UCLOCKS_PER_SEC);
+    return (enet_uint32)(dgk_now_us() / 1000);
 }
 
 enet_uint32 enet_time_get(void)
@@ -252,34 +255,15 @@ int enet_socketset_select(ENetSocket maxSocket, ENetSocketSet *readSet, ENetSock
     return select(maxSocket + 1, readSet, writeSet, NULL, &tv);
 }
 
+/* (2026-12-15) No select: DJGPP's select times its wait by uclock, which stands still under GLOS while the program is
+ * inside a GLOS call (each of select's readiness checks is one), so a 4 ms wait lasted until GLOS gave the VM its owed
+ * ticks, about a second (Echoes' EV11 hang on two GLOS PCs). The socket doesn't block: the wait is said done at once
+ * with what was asked, and ENet's own service loop tries its receive again until its time (dgk's clock) is up. */
 int enet_socket_wait(ENetSocket socket, enet_uint32 *condition, enet_uint32 timeout)
 {
-    fd_set rs, ws;
-    struct timeval tv;
-    int n;
-    tv.tv_sec = timeout / 1000;
-    tv.tv_usec = (timeout % 1000) * 1000;
-    FD_ZERO(&rs);
-    FD_ZERO(&ws);
-    if (*condition & ENET_SOCKET_WAIT_SEND)
-        FD_SET(socket, &ws);
-    if (*condition & ENET_SOCKET_WAIT_RECEIVE)
-        FD_SET(socket, &rs);
-    n = select(socket + 1, &rs, &ws, NULL, &tv);
-    if (n < 0) {
-        if (errno == EINTR && *condition & ENET_SOCKET_WAIT_INTERRUPT) {
-            *condition = ENET_SOCKET_WAIT_INTERRUPT;
-            return 0;
-        }
-        return -1;
-    }
-    *condition = ENET_SOCKET_WAIT_NONE;
-    if (n == 0)
-        return 0;
-    if (FD_ISSET(socket, &ws))
-        *condition |= ENET_SOCKET_WAIT_SEND;
-    if (FD_ISSET(socket, &rs))
-        *condition |= ENET_SOCKET_WAIT_RECEIVE;
+    (void)socket;
+    (void)timeout;
+    *condition &= ENET_SOCKET_WAIT_SEND | ENET_SOCKET_WAIT_RECEIVE;
     return 0;
 }
 
