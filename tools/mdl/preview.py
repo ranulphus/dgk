@@ -235,20 +235,24 @@ def palettes(materials):
 # ---- the games' looks (--look NAME): each game's own lighting of a corner (dgk_model_colour's curves, 2026-12-15),
 # from the preview's light (LIGHT) so every side still reads; the file's colours, the model's own paint ---------------
 
-def _look_echoes(n, m):
-    """Echoes' shipmesh: ambient 0.46, sun 0.54 wrapped 0.35, glass's glint (+0.3 facing the sun)."""
+def _look_echoes(n, m, v):
+    """Echoes' shipmesh: ambient 0.46, sun 0.54 wrapped 0.35; a white highlight toward the eye by the shine."""
     if m.flags & (F_GLOW | F_UNLIT):
         return m.rgb
     nd = dot(n, LIGHT)
     w = nd * 0.65 + 0.35
-    shade = 0.46 + 0.54 * min(1.0, max(0.0, w)) + (0.3 if m.flags & F_GLASS and nd > 0.6 else 0.0)
-    return tuple(max(0, min(255, int(c * shade))) for c in m.rgb)
+    shade = 0.46 + 0.54 * min(1.0, max(0.0, w))
+    add = 0.0
+    if m.glint > 0 and nd > 0:
+        h = unit((LIGHT[0] + v[0], LIGHT[1] + v[1], LIGHT[2] + v[2]))
+        add = m.glint * 0.6 * max(0.0, dot(n, h)) ** 32
+    return tuple(max(0, min(255, int((c / 255.0 * shade + add) * 255))) for c in m.rgb)
 
 
 _PI_H = unit((LIGHT[0], LIGHT[1] + 1.0, LIGHT[2]))
 
 
-def _look_pi(n, m):
+def _look_pi(n, m, v=None):
     """Pilot Islands' craft.c: ambient 0.45, sun 0.7 (its terrain's day), a white glint between the sun and up."""
     if m.flags & (F_GLOW | F_UNLIT):
         return m.rgb
@@ -260,7 +264,7 @@ def _look_pi(n, m):
 _FW_H = (-0.257, 0.935, -0.24)                 # (Fifth Wheel's overhead glint, in the models' frame)
 
 
-def _look_fw(n, m):
+def _look_fw(n, m, v=None):
     """Fifth Wheel's mesh.c: 0.58 + 0.42 of the sun, a fixed overhead glint, truncated."""
     if m.flags & (F_GLOW | F_UNLIT):
         return m.rgb
@@ -273,11 +277,11 @@ LOOKS = {"echoes": _look_echoes, "pi": _look_pi, "fw": _look_fw}
 _look = None                                    # render()'s look, while it draws
 
 
-def shade_index(n, view, lit):
-    """A corner's shading step (with the palette's slack) from its normal."""
+def shade_index(n, view, lit, ao=255):
+    """A corner's shading step (with the palette's slack) from its normal and its baked shading."""
     if not lit:
         return PAD + SHADES - 1.0
-    i = AMBIENT + DIFFUSE * max(0.0, dot(n, LIGHT)) + FILL * max(0.0, dot(n, view.d))
+    i = (AMBIENT + DIFFUSE * max(0.0, dot(n, LIGHT)) + FILL * max(0.0, dot(n, view.d))) * ao / 255.0
     return PAD + min(1.0, i / SHADE_MAX) * (SHADES - 1)
 
 
@@ -310,8 +314,9 @@ class Picture:
             self._tri(t, pals, pals[t[2]][2] / 255.0)
 
     def _tri(self, tri, pals, alpha):
-        p, n, mi = tri
+        p, n, mi, ao = tri
         pal, lit, _, two_sided, mat = pals[mi]
+        ao = ao or (255, 255, 255)
         view, size = self.view, self.size
         (x0, y0, z0), (x1, y1, z1), (x2, y2, z2) = (self.project(q) for q in p)
         area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)
@@ -320,8 +325,8 @@ class Picture:
         if two_sided and dot(cross(sub(p[1], p[0]), sub(p[2], p[0])), view.d) < 0:
             n = tuple((-q[0], -q[1], -q[2]) for q in n)   # its back seen: lit as its front
         if _look:
-            return self._tri_rgb(p, n, mat, alpha)
-        i0, i1, i2 = (shade_index(q, view, lit) for q in n)
+            return self._tri_rgb(p, n, mat, alpha, ao)
+        i0, i1, i2 = (shade_index(q, view, lit, a) for q, a in zip(n, ao))
         # depth and shade are planes over the picture: their steps a pixel across and down
         dzdx = ((z1 - z0) * (y2 - y0) - (z2 - z0) * (y1 - y0)) / area
         dzdy = ((x1 - x0) * (z2 - z0) - (x2 - x0) * (z1 - z0)) / area
@@ -360,12 +365,12 @@ class Picture:
                 z += dzdx
                 i += didx
 
-    def _tri_rgb(self, p, n, mat, alpha):
+    def _tri_rgb(self, p, n, mat, alpha, ao):
         """A triangle in a game's look: each corner's colour by the game's lighting, blended across (Gouraud)."""
         size = self.size
         (x0, y0, z0), (x1, y1, z1), (x2, y2, z2) = (self.project(q) for q in p)
         area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)
-        c0, c1, c2 = (LOOKS[_look](q, mat) for q in n)
+        c0, c1, c2 = (tuple(c * a / 255.0 for c in LOOKS[_look](q, mat, self.view.d)) for q, a in zip(n, ao))
         dzdx = ((z1 - z0) * (y2 - y0) - (z2 - z0) * (y1 - y0)) / area
         dzdy = ((x1 - x0) * (z2 - z0) - (x2 - x0) * (z1 - z0)) / area
         dc = [(((c1[k] - c0[k]) * (y2 - y0) - (c2[k] - c0[k]) * (y1 - y0)) / area,

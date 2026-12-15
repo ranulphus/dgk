@@ -26,7 +26,8 @@ typedef struct dgk_model_sink {
 } dgk_model_sink;
 
 /* A node's mesh at a level: w its rotation (row-major) then its place (dgk_model_pose_world's), paint 0xRRGGBB a
- * slot (or NULL: the model's own colours). Returns the triangles given, -1 if the mesh has over 4096 vertices. */
+ * slot (or NULL: the model's own colours), the baked shading (format 1.1) multiplied into the base colours.
+ * Returns the triangles given, -1 if the mesh has over 4096 vertices. */
 int dgk_model_fill(const dgk_model *m, int node, int level, const float w[12], const uint32_t *paint,
                    const dgk_model_sink *s);
 
@@ -42,9 +43,11 @@ typedef struct dgk_model_light {
     float sun[3], ambient_rgb[3], sun_rgb[3], wrap;
     float spec_h[3], spec_k, spec_k2;
     int spec_squares;
-    /* Or the game's own: a shade factor for the world normal and the material (and base, which it may replace):
-     * lit = base * shade, so colour = (base * shade * (1 - fog) + fog_rgb * fog) * 255 as one expression. */
-    float (*shade)(const dgk_model_light *l, const dgk_model_material *mat, const float n[3], float base[3]);
+    /* Or the game's own: a shade factor for the world normal and the material (and base, which it may replace),
+     * v toward the eye (NULL where unknown), *add a white highlight (left 0: none): lit = base * shade + add, so
+     * colour = (base * shade * (1 - fog) + fog_rgb * fog) * 255 as one expression where add is 0. */
+    float (*shade)(const dgk_model_light *l, const dgk_model_material *mat, const float n[3], const float v[3],
+                   float base[3], float *add);
     void *ctx;                          /* the game's, for its callbacks */
     float fog_rgb[3], fog;              /* this instance's fog (0..1), mixed into each vertex's colour */
     const float (*paint)[3];            /* the paint slots (0..1), or NULL: the model's own colours */
@@ -68,6 +71,13 @@ typedef struct dgk_model_place {
 /* A corner's colour (RGBA) for its material and world normal: the curve, or the light's shade; fogged; rounded as
  * the games round. What dgk_model_render gives each corner. */
 void dgk_model_colour(const dgk_model_light *l, const dgk_model_material *mat, const float n[3], uint8_t out[4]);
+/* The same with the corner's baked shading (dgk_model_mesh's ao, 255 open): the light it keeps (255: exactly
+ * dgk_model_colour). */
+void dgk_model_colour_ao(const dgk_model_light *l, const dgk_model_material *mat, const float n[3], int ao,
+                         uint8_t out[4]);
+/* ... and v, the way to the eye in the world (unit; NULL where unknown), for the shade's highlights. */
+void dgk_model_colour_v(const dgk_model_light *l, const dgk_model_material *mat, const float n[3], const float v[3],
+                        int ao, uint8_t out[4]);
 
 /* The model at a level, posed (world: dgk_model_pose_world's; p: its visibility), lit, drawn. Returns the opaque
  * triangles drawn; glow and see-through ones are drawn after them. */

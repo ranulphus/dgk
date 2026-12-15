@@ -735,12 +735,13 @@ typedef struct ev_ctx {
     int role;
 } ev_ctx;
 
-static float ev_shade(const dgk_model_light *l, const dgk_model_material *mat, const float n[3], float base[3])
+static float ev_shade(const dgk_model_light *l, const dgk_model_material *mat, const float n[3], const float v[3],
+                      float base[3], float *add)
 {
     const ev_ctx *c = (const ev_ctx *)l->ctx;
     float nd, w, shade;
     int k;
-    (void)mat;
+    (void)mat, (void)v, (void)add;
     nd = n[0] * c->sun[0] + n[1] * c->sun[1] + n[2] * c->sun[2];
     w = nd * 0.65f + 0.35f;
     shade = 0.46f + 0.54f * (w > 1 ? 1 : w > 0 ? w : 0) + (c->role == 2 && nd > 0.6f ? 0.3f : 0);
@@ -904,6 +905,30 @@ static void fill_as_fw(void)
     dgk_models_free(&lib);
 }
 
+/* (format 1.1) MVAO read: the plate under the block darker than its open corners. */
+static void baked_shading(void)
+{
+    dgk_models lib;
+    const dgk_model *m;
+    const dgk_model_mesh *ms;
+    uint32_t i, dark = 0, open = 0;
+    if (dgk_models_load(&lib, "build/test_models.pak", NULL) || !(m = dgk_model_find(&lib, "shaded")) ||
+        !(ms = dgk_model_mesh_at(m, 0, 0))) {
+        CHECK(0, "baked shading: the test pack");
+        return;
+    }
+    CHECK(ms->ao != NULL, "baked shading: MVAO read");
+    for (i = 0; ms->ao && i < ms->nv; i++) {
+        dark += ms->ao[i] < 200;
+        open += ms->ao[i] == 255;
+    }
+    CHECK(dark > 0 && open > 0, "baked shading: %u dark corners, %u open", (unsigned)dark, (unsigned)open);
+    m = dgk_model_find(&lib, "cart");
+    CHECK(m && dgk_model_mesh_at(m, 0, 0)->ao && dgk_model_mesh_at(m, 0, 0)->ao[0] == 255,
+          "baked shading: a model without it all open");
+    dgk_models_free(&lib);
+}
+
 static void put32(uint8_t *p, uint32_t v)
 {
     p[0] = (uint8_t)v, p[1] = (uint8_t)(v >> 8), p[2] = (uint8_t)(v >> 16), p[3] = (uint8_t)(v >> 24);
@@ -956,6 +981,7 @@ int main(void)
     pak_wrap();
     shading();
     fill_as_fw();
+    baked_shading();
     printf("test_dgk: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

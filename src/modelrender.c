@@ -3,6 +3,7 @@
 #include "dgk/modelrender.h"
 #include "dgk/gfx.h"
 #include <GL/gl.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -245,15 +246,18 @@ static uint32_t cpu_fill(const dgk_model *m, int level, const float (*world)[12]
                     cb[n][3] = 255;
                     continue;
                 }
-                {
-                    float nw[3];
-                    for (k = 0; k < 3; k++)
-                        nw[k] = (float)(at->right[k] * vn[0] + at->up[k] * vn[1] + at->fwd[k] * vn[2]);
-                    dgk_model_colour(l, mat, nw, cb[n]);
-                }
                 for (k = 0; k < 3; k++)
                     vb[n][k] = (float)(at->origin[k] + (at->right[k] * q[0] + at->up[k] * q[1] + at->fwd[k] * q[2]) *
                                        at->scale);
+                {
+                    float nw[3], ve[3], d;
+                    for (k = 0; k < 3; k++)
+                        nw[k] = (float)(at->right[k] * vn[0] + at->up[k] * vn[1] + at->fwd[k] * vn[2]);
+                    d = sqrtf(vb[n][0] * vb[n][0] + vb[n][1] * vb[n][1] + vb[n][2] * vb[n][2]);
+                    for (k = 0; k < 3; k++)             /* (toward the eye: the corner is camera-relative) */
+                        ve[k] = d > 0 ? -vb[n][k] / d : 0;
+                    dgk_model_colour_v(l, mat, nw, ve, ms->ao ? ms->ao[ms->idx[ms->runs[r].first + t]] : 255, cb[n]);
+                }
                 tb[n][0] = v->uv[0];
                 tb[n][1] = v->uv[1];
             }
@@ -364,7 +368,7 @@ static uint32_t render_gl(const dgk_model *m, int level, const float (*world)[12
                     wn[0] = nt[0] * n[0] + nt[1] * n[1] + nt[2] * n[2];
                     wn[1] = nt[3] * n[0] + nt[4] * n[1] + nt[5] * n[2];
                     wn[2] = nt[6] * n[0] + nt[7] * n[1] + nt[8] * n[2];
-                    dgk_model_colour(l, mat, wn, lit + v * 4);
+                    dgk_model_colour_ao(l, mat, wn, ms->ao ? ms->ao[v] : 255, lit + v * 4);
                 }
             }
             gl[0] = w[0]; gl[1] = w[3]; gl[2] = w[6]; gl[3] = 0;

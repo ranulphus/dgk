@@ -29,8 +29,12 @@ int dgk_model_fill(const dgk_model *m, int node, int level, const float w[12], c
         if ((mat->flags & DGK_MAT_PAINT) && paint)
             rgb = paint[mat->paint & 3];
         for (k = 0; k < mesh->runs[r].count; k++) {
-            uint32_t v = mesh->idx[mesh->runs[r].first + k];
-            if (made[v] < 0 || made_rgb[v] != rgb) {
+            uint32_t v = mesh->idx[mesh->runs[r].first + k], rgbv = rgb;
+            if (mesh->ao && mesh->ao[v] < 255) {    /* (format 1.1) the baked shading in the base colour */
+                uint32_t a = mesh->ao[v];
+                rgbv = ((rgb >> 16 & 255) * a / 255) << 16 | ((rgb >> 8 & 255) * a / 255) << 8 | (rgb & 255) * a / 255;
+            }
+            if (made[v] < 0 || made_rgb[v] != rgbv) {
                 const dgk_model_vertex *mv = &mesh->v[v];
                 float p[3], n[3];
                 int i;
@@ -38,8 +42,8 @@ int dgk_model_fill(const dgk_model *m, int node, int level, const float w[12], c
                     p[i] = w[i * 3] * mv->pos[0] + w[i * 3 + 1] * mv->pos[1] + w[i * 3 + 2] * mv->pos[2] + w[9 + i];
                     n[i] = w[i * 3] * mv->nrm[0] + w[i * 3 + 1] * mv->nrm[1] + w[i * 3 + 2] * mv->nrm[2];
                 }
-                made[v] = s->vertex(s->ctx, p, n, mv->uv, rgb, mat);
-                made_rgb[v] = rgb;
+                made[v] = s->vertex(s->ctx, p, n, mv->uv, rgbv, mat);
+                made_rgb[v] = rgbv;
             }
             t[k % 3] = made[v];
             if (k % 3 == 2) {
@@ -54,6 +58,18 @@ int dgk_model_fill(const dgk_model *m, int node, int level, const float w[12], c
 /* ---- the colour of a corner -------------------------------------------------------------------------------------- */
 
 void dgk_model_colour(const dgk_model_light *l, const dgk_model_material *mat, const float n[3], uint8_t out[4])
+{
+    dgk_model_colour_ao(l, mat, n, 255, out);
+}
+
+void dgk_model_colour_ao(const dgk_model_light *l, const dgk_model_material *mat, const float n[3], int ao,
+                         uint8_t out[4])
+{
+    dgk_model_colour_v(l, mat, n, NULL, ao, out);
+}
+
+void dgk_model_colour_v(const dgk_model_light *l, const dgk_model_material *mat, const float n[3], const float v[3],
+                        int ao, uint8_t out[4])
 {
     float base[3];
     int k;
@@ -72,9 +88,15 @@ void dgk_model_colour(const dgk_model_light *l, const dgk_model_material *mat, c
         return;
     }
     if (l->shade) {                                     /* the game's shade (Echoes' shipmesh.c, as was) */
-        float shade = l->shade(l, mat, n, base), rgb[3];
-        for (k = 0; k < 3; k++)
-            rgb[k] = (base[k] * shade * (1 - l->fog) + l->fog_rgb[k] * l->fog) * 255.0f;
+        float add = 0, shade = l->shade(l, mat, n, v, base, &add), rgb[3];
+        if (ao < 255)                                   /* (the baked shading: the light kept) */
+            shade *= ao * (1.0f / 255);
+        if (add != 0)                                   /* (a white highlight added: the shine) */
+            for (k = 0; k < 3; k++)
+                rgb[k] = ((base[k] * shade + add) * (1 - l->fog) + l->fog_rgb[k] * l->fog) * 255.0f;
+        else
+            for (k = 0; k < 3; k++)
+                rgb[k] = (base[k] * shade * (1 - l->fog) + l->fog_rgb[k] * l->fog) * 255.0f;
         for (k = 0; k < 3; k++)
             out[k] = (uint8_t)(rgb[k] > 255 ? 255 : rgb[k] < 0 ? 0 : rgb[k]);
         return;
@@ -93,6 +115,9 @@ void dgk_model_colour(const dgk_model_light *l, const dgk_model_material *mat, c
                 h *= h;
             h *= l->spec_k * l->spec_k2;
         }
+        if (ao < 255)                                   /* (the baked shading: the light kept, the glint's not) */
+            for (k = 0; k < 3; k++)
+                base[k] *= ao * (1.0f / 255);
         for (k = 0; k < 3; k++) {
             float cc = base[k] * (l->ambient_rgb[k] + l->sun_rgb[k] * d) + h;
             if (l->fog != 0)

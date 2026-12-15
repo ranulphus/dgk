@@ -165,6 +165,13 @@ static int decode(dgk_models *lib, const char *what, const float basis[9])
          "FW-ERROR models %s: out of memory", what);
     lib->nmodels = nmodels;
     lib->nmeshes = nmeshes;
+    {                                   /* (format 1.1) the baked shading, if the pack has it */
+        uint32_t aosize = 0;
+        const uint8_t *ao = (const uint8_t *)dgk_pak_section(&lib->pak, DGK_FOURCC('M', 'V', 'A', 'O'), &aosize);
+        NEED(!ao || aosize == nverts, "FW-ERROR models %s: MVAO of %u bytes for %u vertices", what,
+             (unsigned)aosize, (unsigned)nverts);
+        lib->ao = ao;
+    }
     /* vertices into the game's frame; triangles turned when the basis mirrors */
     for (i = 0; i < nverts; i++) {
         const uint8_t *r = vtx.p + i * 36;
@@ -205,6 +212,7 @@ static int decode(dgk_models *lib, const char *what, const float basis[9])
         m->nidx = ni;
         m->runs = lib->runs + fr;
         m->nruns = nr;
+        m->ao = lib->ao ? lib->ao + fv : NULL;
         for (k = 0; k < ni; k++)
             NEED(m->idx[k] < nv, "FW-ERROR models %s: mesh %u's index %u past its vertices", what, (unsigned)i,
                  (unsigned)m->idx[k]);

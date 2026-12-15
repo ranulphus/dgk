@@ -31,8 +31,8 @@ class Strings:
 
 
 def _mesh(tris, materials):
-    """A level's triangles as (vertices, indices, runs): vertices (pos, nrm, uv, rgba) shared when equal, runs of
-    one material in the triangles' order."""
+    """A level's triangles as (vertices, indices, runs): vertices (pos, nrm, uv, rgba, ao) shared when equal, runs
+    of one material in the triangles' order. ao: the corner's baked shading (ao.py), or None."""
     verts, index_of, idx, runs = [], {}, [], []
     for t in tris:
         mat = materials[t.mat]
@@ -40,7 +40,8 @@ def _mesh(tris, materials):
         if not runs or runs[-1][0] != t.mat:
             runs.append([t.mat, len(idx), 0])
         for k in range(3):
-            v = (tuple(f32(c) for c in t.p[k]), tuple(f32(c) for c in t.n[k]), tuple(f32(c) for c in t.uv[k]), rgba)
+            v = (tuple(f32(c) for c in t.p[k]), tuple(f32(c) for c in t.n[k]), tuple(f32(c) for c in t.uv[k]), rgba,
+                 t.ao[k] if t.ao else None)
             if v not in index_of:
                 index_of[v] = len(verts)
                 verts.append(v)
@@ -52,6 +53,7 @@ def _mesh(tris, materials):
 def build_pack(models):
     S = Strings()
     mdls, nods, mshs, runs, vtx, idx, mats, pnts, boxs, clps, trks, keys, texs, txd = ([] for _ in range(14))
+    aos = bytearray()                       # (format 1.1) MVAO: a byte a vertex, if any model bakes shading
     nverts = 0
     for m in models:
         first_node, first_point, first_clip, first_mat, first_tex = len(nods), len(pnts), len(clps), len(mats), len(texs)
@@ -78,8 +80,9 @@ def build_pack(models):
                 mshs.append(struct.pack("<6I", nverts, len(verts), len(idx), len(ix), len(runs), len(rn)))
                 for mat, first, count in rn:
                     runs.append(struct.pack("<3I", mat, first, count))
-                for p, nn, uv, rgba in verts:
+                for p, nn, uv, rgba, ao in verts:
                     vtx.append(struct.pack("<8f4B", *(p + nn + uv + rgba)))
+                    aos.append(255 if ao is None else ao)
                 idx.extend(ix)
                 nverts += len(verts)
                 mesh_ids.append(mid)
@@ -110,13 +113,14 @@ def build_pack(models):
     idx_bytes = struct.pack("<%dH" % len(idx), *idx)
     if len(idx_bytes) % 4:
         idx_bytes += b"\0\0"
+    baked = any(a != 255 for a in aos)
     sections = [
-        (b"MDLS", struct.pack("<4I", FORMAT_MAJOR, FORMAT_MINOR, len(models), 0) + b"".join(mdls)),
+        (b"MDLS", struct.pack("<4I", FORMAT_MAJOR, 1 if baked else FORMAT_MINOR, len(models), 0) + b"".join(mdls)),
         (b"MNOD", b"".join(nods)), (b"MMSH", b"".join(mshs)), (b"MRUN", b"".join(runs)),
         (b"MVTX", b"".join(vtx)), (b"MIDX", idx_bytes), (b"MMAT", b"".join(mats)), (b"MPNT", b"".join(pnts)),
         (b"MSHD", b"".join(boxs)), (b"MCLP", b"".join(clps)), (b"MTRK", b"".join(trks)), (b"MKEY", b"".join(keys)),
         (b"MTEX", b"".join(texs)), (b"MTXD", b"".join(txd)), (b"MSTR", bytes(S.data)),
-    ]
+    ] + ([(b"MVAO", bytes(aos))] if baked else [])
     return pak(sections)
 
 

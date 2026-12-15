@@ -45,6 +45,7 @@ typedef struct dgk_model_mesh {         /* a node's geometry at a level, in the 
     uint32_t nidx;
     const dgk_model_run *runs;
     uint32_t nruns;
+    const uint8_t *ao;                  /* (format 1.1, MVAO) each vertex's baked shading, 255 open: or NULL */
 } dgk_model_mesh;
 
 typedef struct dgk_model_material {
@@ -145,6 +146,7 @@ typedef struct dgk_models {
     dgk_model_key *keys;
     dgk_model_texture *textures;
     uint8_t *node_axis;                 /* (inside: each node's hint axis in the models' terms, 0 x 1 y 2 z) */
+    const uint8_t *ao;                  /* (inside: MVAO, a byte a vertex, in the pack; or NULL) */
 } dgk_models;
 
 /* Loads a pack of models (0, or -1 with a logged reason), turned into the game's frame: basis, row-major, its

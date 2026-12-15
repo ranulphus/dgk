@@ -39,15 +39,16 @@ class Material:
         self.glow = ""                      # the glow's channel (with F_GLOW)
         self.glint = 0.0
         self.texture = ""                   # a texture's name (the game's own, or one in the pack)
+        self.ao = None                      # the baked shading's strength here (None: the model's)
         self.project = None                 # ("box", texels a metre) or ("fixed", u, v) or None
 
 
 class Tri:
     """A triangle in its node's frame: corners p, their normals n, their texture coordinates uv, its material."""
-    __slots__ = ("p", "n", "uv", "mat")
+    __slots__ = ("p", "n", "uv", "mat", "ao")
 
-    def __init__(self, p, n, uv, mat):
-        self.p, self.n, self.uv, self.mat = p, n, uv, mat
+    def __init__(self, p, n, uv, mat, ao=None):
+        self.p, self.n, self.uv, self.mat, self.ao = p, n, uv, mat, ao    # ao: corners' kept light (ao.py), or None
 
 
 class Node:
@@ -101,6 +102,7 @@ class Model:
         self.clips = []
         self.textures = []
         self.budget = None                  # triangles a level, or None
+        self.ao, self.ao_radius = 0.0, 0.0  # baked shading (ao.py): its strength, how far it looks (0: by size)
         self.warnings = []
 
     def node_index(self, name):
@@ -276,7 +278,8 @@ def normal_matrix(m):
 
 
 def world_tris(model, level, pose=None):
-    """The model's triangles in its frame, posed (pose_world's output, or the rest pose): [(p3, n3, mat)]."""
+    """The model's triangles in its frame, posed (pose_world's output, or the rest pose): [(p3, n3, mat, ao)], ao
+    the corners' baked shading (ao.py) or None."""
     pose = pose or pose_world(model)
     out = []
     for i, n in enumerate(model.nodes):
@@ -287,7 +290,7 @@ def world_tris(model, level, pose=None):
         for tri in n.levels[level]:
             p = tuple(add(apply3(m, q), t) for q in tri.p)
             nn = tuple(unit(apply3(nm, q)) for q in tri.n)
-            out.append((p, nn, tri.mat))
+            out.append((p, nn, tri.mat, tri.ao))
     return out
 
 
@@ -296,7 +299,7 @@ def bounds(model):
     shown = pose_world(model, visible=[True] * len(model.nodes))
     lo, hi = [1e30] * 3, [-1e30] * 3
     for level in range(LEVELS):
-        for p, _, _ in world_tris(model, level, shown):
+        for p, _, _, _ in world_tris(model, level, shown):
             for q in p:
                 for k in range(3):
                     lo[k] = min(lo[k], q[k])
@@ -306,7 +309,7 @@ def bounds(model):
     c = tuple((lo[k] + hi[k]) / 2 for k in range(3))
     r = 0.0
     for level in range(LEVELS):
-        for p, _, _ in world_tris(model, level, shown):
+        for p, _, _, _ in world_tris(model, level, shown):
             for q in p:
                 r = max(r, math.sqrt(dot(sub(q, c), sub(q, c))))
     return tuple(lo), tuple(hi), c, r

@@ -176,7 +176,7 @@ def evaluate(expr, env, where):
     return v
 
 
-RESERVED = set(BLOCKS) | {"key", "end", "use", "let", "model", "material", "texture", "budget", "point", "shadow",
+RESERVED = set(BLOCKS) | {"key", "end", "use", "let", "model", "material", "texture", "budget", "ao", "point", "shadow",
                           "collide", "ring", "p", "v", "f", "box", "wedge", "fin", "cyl", "cone", "ellipsoid", "rbox",
                           "wing", "root"}
 BOOLS = {"yes": 1.0, "no": 0.0, "on": 1.0, "off": 0.0, "true": 1.0, "false": 0.0}
@@ -203,7 +203,8 @@ def levels_of(tok, env, where, words=()):
 # ---- the statements' parameters --------------------------------------------------------------------------------------
 # each: name -> (count of values, kind): n number (per level), w word, f flag (no values)
 
-PART = {"at": (3, "n"), "yaw": (1, "n"), "pitch": (1, "n"), "roll": (1, "n"), "mat": (1, "w"), "levels": (1, "w")}
+PART = {"at": (3, "n"), "yaw": (1, "n"), "pitch": (1, "n"), "roll": (1, "n"), "mat": (1, "w"), "levels": (1, "w"),
+        "crease": (1, "n")}
 LEVEL_WORDS = {"low": 0, "medium": 1, "high": 2, "ultra": 3, "0": 0, "1": 1, "2": 2, "3": 3}
 SPECS = {
     "box": dict(PART, size=(3, "n"), bevel=(1, "n")),
@@ -227,7 +228,7 @@ SPECS = {
     "collide": {"at": (3, "n"), "size": (3, "n")},
     "material": {"rgb": (3, "n"), "alpha": (1, "n"), "paint": (1, "n"), "glass": (0, "f"), "metal": (0, "f"),
                  "glow": (1, "w"), "decal": (0, "f"), "unlit": (0, "f"), "two_sided": (0, "f"),
-                 "glint": (1, "n"), "texture": (1, "w"), "project": (-1, "w")},
+                 "glint": (1, "n"), "shine": (1, "n"), "texture": (1, "w"), "project": (-1, "w"), "ao": (1, "n")},
     "repeat": {"step": (3, "n"), "yaw": (1, "n"), "pitch": (1, "n"), "roll": (1, "n")},
     "clip": {"length": (1, "n"), "once": (0, "f"), "smooth": (0, "f"), "symmetric": (0, "f")},
     "key": {"root": (3, "n")},
@@ -309,6 +310,33 @@ class Ctx:
                    self.mirrored, self.up)
 
 
+def crease(tris, angle):
+    """A part's corner normals made again: smooth across faces meeting at under `angle` degrees, a hard edge where
+    they meet at more (each corner the mean of the face normals around its point within the angle, each weighted by
+    its angle there, so a panel split into two triangles counts as one)."""
+    lim = math.cos(math.radians(max(0.0, min(180.0, angle))))
+    key = lambda c: tuple(round(x, 9) for x in c)
+    faces = [unit(cross(sub(cs[1], cs[0]), sub(cs[2], cs[0]))) for cs, _, _, _ in tris]
+    around = {}
+    for i, (corners, _, _, _) in enumerate(tris):
+        for k, c in enumerate(corners):
+            a, b = sub(corners[(k + 1) % 3], c), sub(corners[(k + 2) % 3], c)
+            la, lb = math.sqrt(dot(a, a)), math.sqrt(dot(b, b))
+            w = math.acos(max(-1.0, min(1.0, dot(a, b) / (la * lb)))) if la > 0 and lb > 0 else 0.0
+            around.setdefault(key(c), []).append((i, w))
+    out = []
+    for i, (corners, normals, mat, uv) in enumerate(tris):
+        mine, ns = faces[i], []
+        for c in corners:
+            acc = (0.0, 0.0, 0.0)
+            for j, w in around[key(c)]:
+                if dot(faces[j], mine) >= lim - 1e-12:
+                    acc = add(acc, tuple(x * w for x in faces[j]))
+            ns.append(unit(acc) if dot(acc, acc) > 0 else mine)
+        out.append((corners, tuple(ns), mat, uv))
+    return out
+
+
 class Builder:
     def __init__(self):
         self.env = {"pi": math.pi}           # (trigonometry takes degrees: sin(90) is 1)
@@ -364,6 +392,15 @@ class Builder:
             return
         if self.model is None:
             raise ModelError(st.where, "`%s` before any `model NAME`" % kw)
+        if kw == "ao":
+            if not 1 <= len(st.args) <= 2:
+                raise ModelError(st.where, "ao STRENGTH [RADIUS]: 0 to 1, metres")
+            self.model.ao = evaluate(st.args[0], self.model_env, st.where)
+            if len(st.args) == 2:
+                self.model.ao_radius = evaluate(st.args[1], self.model_env, st.where)
+            if not 0 <= self.model.ao <= 1 or self.model.ao_radius < 0:
+                raise ModelError(st.where, "ao: a strength 0 to 1, a radius of 0 or more")
+            return
         if kw == "budget":
             if len(st.args) != 1:
                 raise ModelError(st.where, "budget LOW,MEDIUM,HIGH,ULTRA (triangles)")
@@ -405,8 +442,10 @@ class Builder:
         if "glow" in p:
             m.flags |= F_GLOW
             m.glow = p["glow"]
-        if "glint" in p:
-            m.glint = p["glint"][0][0]
+        if "glint" in p or "shine" in p:                # (shine: a highlight's strength; glint its old name)
+            m.glint = max(0.0, min(1.0, (p.get("shine") or p["glint"])[0][0]))
+        if "ao" in p:
+            m.ao = max(0.0, min(1.0, p["ao"][0][0]))
         if "texture" in p:
             m.texture = p["texture"]
         if "project" in p:
@@ -453,7 +492,7 @@ class Builder:
         elif kw in SPECS and kw in ("box", "wedge", "fin", "cyl", "cone", "ellipsoid", "rbox", "wing", "mesh",
                                     "loft", "lathe", "extrude"):
             self.part(st, ctx, env)
-        elif kw in ("model", "material", "texture", "budget", "clip"):
+        elif kw in ("model", "material", "texture", "budget", "ao", "clip"):
             raise ModelError(st.where, "`%s` belongs at the top of a model, not inside a block" % kw)
         else:
             raise ModelError(st.where, "unknown statement `%s`" % kw)
@@ -548,6 +587,8 @@ class Builder:
                 raise ModelError(st.where, "levels: some of low, medium, high, ultra (e.g. `levels low,medium`)")
         for level in only:
             tris = self.shape(st, kw, p, level, env)          # [(corners, normals, material or None, uv or None)]
+            if "crease" in p:
+                tris = crease(tris, at_level(p, "crease", level, 30.0))
             rot = rot_ypr(*(at_level(p, k, level, 0.0) for k in ("yaw", "pitch", "roll")))
             at = at_level(p, "at", level, (0.0, 0.0, 0.0))
             m3 = mul3(ctx.m, rot)
@@ -813,6 +854,8 @@ class Builder:
         if m.tris(0) == 0 and all(m.tris(i) == 0 for i in range(LEVELS)):
             raise ModelError(m.where, "model %s has no triangles" % m.name)
         m.box = bounds(m)
+        from . import ao
+        ao.bake(m)
         self.models.append(m)
         self.model = None
 

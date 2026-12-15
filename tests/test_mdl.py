@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """test_mdl.py - tools/mdl's own checks (make test): the text format's statements and errors, packs' bytes the same
 twice, clips, levels, mirrors; and every example in docs/models.md builds (the specification never drifts)."""
+import math
 import os
 import re
 import sys
@@ -114,7 +115,7 @@ class Statements(unittest.TestCase):
         from mdl.model import sub, cross, dot
         for m in lang.build([os.path.join(HERE, "models", "test.mdl")]):
             for lv in range(4):
-                for p, n, _ in world_tris(m, lv):
+                for p, n, _, _ in world_tris(m, lv):
                     fn = cross(sub(p[1], p[0]), sub(p[2], p[0]))
                     self.assertGreater(dot(fn, n[0]), 0, "%s level %d: a triangle wound inward" % (m.name, lv))
 
@@ -239,6 +240,49 @@ class Imports(unittest.TestCase):
         m = lang.build([os.path.join(d, "tri.mdl")])[0]
         self.assertEqual(m.tris(0), 1)
         self.assertLess(m.box[1][0], -0.99)
+
+
+class Shading(unittest.TestCase):
+    def test_ao_baked(self):
+        models = lang.build([os.path.join(HERE, "models", "test.mdl")])
+        m = [x for x in models if x.name == "shaded"][0]
+        tris = m.nodes[0].levels[0]
+        corners = [(c, nn, a) for t in tris if t.ao for c, nn, a in zip(t.p, t.n, t.ao)]
+        # (a vertex's shading: the plate's top has corners only at its edges, so the block's sides show it)
+        foot = [a for c, nn, a in corners if abs(c[1] - 0.1) < 1e-6 and abs(nn[1]) < 1e-6
+                and max(abs(c[0]), abs(c[2])) <= 0.5 + 1e-6]
+        top = [a for c, nn, a in corners if abs(c[1] - 1.1) < 1e-6 and nn[1] > 0.99]
+        self.assertTrue(foot and top)
+        self.assertLess(max(foot), min(top))            # where the block meets the plate: darker than its top
+        self.assertEqual(min(top), 255)
+        again = [x for x in lang.build([os.path.join(HERE, "models", "test.mdl")]) if x.name == "shaded"][0]
+        self.assertEqual([t.ao for t in tris], [t.ao for t in again.nodes[0].levels[0]])
+
+    def test_no_ao_no_section(self):
+        data = pack.build_pack([m for m in lang.build([os.path.join(HERE, "models", "test.mdl")])
+                                if m.name != "shaded"])
+        self.assertNotIn(b"MVAO", data)
+        data = pack.build_pack(lang.build([os.path.join(HERE, "models", "test.mdl")]))
+        self.assertIn(b"MVAO", data)
+
+
+class Look(unittest.TestCase):
+    def test_crease(self):
+        m = build_text("material m rgb 1 2 3\nmodel a\ncyl at 0 0 0 size 2 2 4 sides 12 smooth no crease 40 mat m\n")[0]
+        side = cap = 0
+        for t in m.nodes[0].levels[0]:
+            for c, n in zip(t.p, t.n):
+                if abs(abs(n[2]) - 1) < 1e-9:
+                    cap += 1                                    # the ends: flat, hard against the sides
+                else:
+                    side += 1
+                    r = math.hypot(c[0], c[1])
+                    self.assertAlmostEqual(n[0], c[0] / r, places=6)   # the sides: smooth, round
+        self.assertTrue(side and cap)
+
+    def test_shine(self):
+        m = build_text("material m rgb 1 2 3 shine 0.6\nmodel a\nbox at 0 0 0 size 1 1 1 mat m\n")[0]
+        self.assertAlmostEqual(m.materials[0].glint, 0.6)
 
 
 class Packs(unittest.TestCase):

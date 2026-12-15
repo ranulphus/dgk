@@ -75,6 +75,7 @@ before the first model are shared by all the file's models. Blocks (`node`, `mir
 |---|---|
 | `model NAME` | starts a model (names: letters, digits, `_`) |
 | `budget L,M,H,U` | triangles allowed at each level; a model over it is an error |
+| `ao STRENGTH [RADIUS]` | shading baked in: corners hemmed in by the model darken, by up to STRENGTH (0 to 1), looking RADIUS metres around (default by the model's size); a material's `ao S` sets its own |
 | `let NAME = EXPR` | a variable, usable in any number that follows |
 | `material NAME ...` | a material (below) |
 | `texture NAME file IMAGE.png` | a small texture (power of two each way, at most 256) a material can name |
@@ -100,7 +101,9 @@ before the first model are shared by all the file's models. Blocks (`node`, `mir
 ### Parts
 
 Every part takes `at X Y Z` (its centre), `mat NAME` (required), optionally `yaw`/`pitch`/`roll` (turning it about
-its centre) and `levels low,medium,high,ultra` (present at those levels only).
+its centre), `levels low,medium,high,ultra` (present at those levels only) and `crease A` (its normals made again:
+smooth where its faces meet at under A degrees, a hard edge where they meet at more: a fuselage round, its tail's
+edge sharp).
 
 | part | its own parameters | shape |
 |---|---|---|
@@ -124,7 +127,10 @@ its centre) and `levels low,medium,high,ultra` (present at those levels only).
 
 - `rgb` 0 to 255: the colour before lighting. Games light models themselves; the colour is what a part is.
 - `paint SLOT`: the part takes the instance's livery colour (slot 0 to 3) where the game gives one.
-- `glass`, `metal`: how the game may shine them; `glint G` (0 to 1): how much a game's glint shows.
+- `glass`, `metal`: roles a game may shine or reflect (not see-through: only `alpha` is). `shine S` (0 to 1): how
+  strong its highlight is where the game draws highlights (glass most, polished metal less, paint a little; `glint`
+  is its old name).
+- `ao S`: this material's baked shading strength (0: none), over the model's `ao`.
 - `glow CHANNEL`: drawn bright, added; the game sets the channel's strength (`thrust`, `lamps`, `light`).
 - `decal`: drawn just proud of what's under it (stripes, numbers). `two_sided`: seen from behind too.
 - `project box S`: texture coordinates along each face's two other axes, S a metre (panel lines). `project fixed U V`:
@@ -325,6 +331,9 @@ the game checks them at load.
   2 m tall upright post, not `size 0.5 0.5 2`.
 - **Over budget at Low.** Use per-level values (`sides 6,10,14`, `segments 6,10`) or `levels` to keep Low cheap.
 - **Spaces in expressions.** `-w / 2` is three values; write `-w/2`.
+- **Baked shading on big faces.** `ao` is kept a vertex at a time, so a large flat face with corners only at its
+  edges can't darken in its middle. Where it matters (High and Ultra), give the part more vertices (more `sides`,
+  `segments`, a `loft`'s rings).
 
 ```mdl
 # fails: a wing put centrally inside a mirror, its node named by side on the plane
@@ -423,6 +432,7 @@ count from that model's first. Floats are IEEE 32-bit.
 | `MTRK` | 12 | node (signed, -1 the root's offset); first key, keys |
 | `MKEY` | 16 | time; yaw, pitch, roll (or the root's offset) (floats) |
 | `MTEX` | 20 | name; width, height; offset, size into `MTXD` (RGBA bytes, rows top first) |
+| `MVAO` | 1 | (format 1.1, only where `ao` is used) each vertex's baked shading, in `MVTX`'s order: the light kept, 255 open |
 | `MTXD`, `MSTR` | bytes | textures' pixels; names |
 
 A newer minor version only adds fields at records' ends or new sections; a reader refuses another major version.
