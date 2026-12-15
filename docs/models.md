@@ -300,7 +300,7 @@ breaks its game's contract builds, but the game draws it wrongly or refuses it.
 
 | game | file | contract |
 |---|---|---|
-| Echoes of the Void | `data/models/ships.mdl` (linked into ECHOES.EXE) | models `skiff`, `hauler`, `lancer`, `surveyor` (about 12 m long), `station`, `station_b`, `relay`, `outpost`; one node (the root); materials named `hull` (painted), `trim`, `glass`, `metal`, `glow` (the thrust); levels Low, Medium, High; at most 1,000 triangles a level |
+| Echoes of the Void | `data/models/ships.mdl` (linked into ECHOES.EXE) | models `skiff`, `hauler`, `lancer`, `surveyor` (about 12 m long), `station`, `station_b`, `relay`, `outpost`; one node (the root); materials named `hull` (painted), `trim`, `glass`, `metal`, `glow` (the thrust, drawn 255 170 90 by its strength), the lit ones with `texture panels` (Echoes' own panel lines, Medium and up); levels Low, Medium, High and Ultra (Ultra as High until a model has its own); at most 1,000 triangles a level |
 | Fifth Wheel | `data/models/vehicles.mdl` (linked into FWHEEL.EXE) | models `tractor` (the root its chassis; `wheel_fl` and `wheel_fr` with `steer y`, holding `tyre_fl` and `tyre_fr` with `spin x`; `wheel_bl` and `wheel_br` with `spin x`; `cab` and `big` (hidden) at the cab's sway pivot, each holding `*_body` (paint 0), `*_rainbow` (hidden: LOW's rainbow), `*_parts` and its decals `*_stripes`, `*_flames`, `*_lightning`, `*_stars` (hidden); the point `hitch`), `trailer_box`, `trailer_flatbed`, `trailer_tank` (`wheel_l1` ... `wheel_r3` with `spin x`; the point `kingpin` at the origin), `car`, `van`, `bus`, `box_lorry`, `farm_tractor` (paint 0; `wheel_bl` ... with `spin x`); the hitch, the axles and the kingpin mirroring vehicle.h's `RIG_*` (checked at load); paint 1 the big cab's sleeper; levels Low, Medium, High the models setting's 0, 1, 2 (Ultra as High); their parts `rbox` and `cyl ... fw yes` (its mesh.c's builders) |
 | Pilot Islands | `data/models/aircraft.mdl` (linked into PILOTIS.EXE) | models `biplane`, `monoplane`, `lightjet`, `hangglider` (data/vehicles' names); the propeller as the node `prop` with `spin z` at its hub (none on the jet and the glider); points `gear_0` ... in the flight data's order and `eye`, mirroring the vehicle's gear and cockpit eye (checked at load and by its tests); the livery as `paint 0`; levels Low, Medium, High (Ultra as High); at most 800, 1,600, 2,400 triangles; the skydiver, its canopy and the rocket belt's pilot stay drawn in code |
 
@@ -342,7 +342,7 @@ end
 ```
 python3 tools/mdl.py build FILE.mdl... [-o OUT.PAK] [--c OUT.c --symbol NAME] [--preview DIR] [--gltf DIR] [-q]
 python3 tools/mdl.py check FILE.mdl...                  the report only
-python3 tools/mdl.py preview FILE.mdl... --out DIR      the pictures only
+python3 tools/mdl.py preview FILE.mdl... --out DIR [--look echoes|pi|fw]   the pictures only
 python3 tools/mdl.py import FILE.gltf|.glb|.obj -o OUT.mdl [--name NAME] [--budget L,M,H,U] [--scale S]
 ```
 
@@ -380,6 +380,27 @@ The basis's columns are the game's directions of the model's right, up and forwa
 the models'), Fifth Wheel `{0,0,1, 0,1,0, 1,0,0}` (+x forward, +z right), Pilot Islands `{1,0,0, 0,1,0, 0,0,-1}` (-z
 forward). A basis that mirrors flips every triangle's winding at load; poses still mean the same (a wheel spun +90
 rolls forward in every game).
+
+## Drawing (dgk/modelrender.h)
+
+Two layers, so a game can take as much of dgk's drawing as suits it:
+
+- `dgk_model_fill(m, node, level, w, paint, sink)`: a node's triangles in their runs' order, positions and normals
+  through its rest transform, base colours with the paint slots applied, handed to the game's own arrays by
+  callbacks. For a game that lights and batches models itself (Fifth Wheel's builders).
+- `dgk_model_render(m, level, world, pose, place, light)`: every material drawn as it says: the file's colours
+  (a painted part the instance's paint), lit, fog mixed into each vertex's colour on the CPU (never GL fog), the
+  game's textures by name, glow added by its channel's strength after the opaque parts, decals offset just proud,
+  two-sided parts seen from behind, unlit parts their own colour, and **only alpha below 255 see-through** (`glass`
+  and `metal` are roles for shine, not transparency). It leaves GL's state as it found it. The place is on the CPU
+  (a double origin and axes, as Echoes draws) or by GL's matrices (as Pilot Islands draws).
+- The light is a curve, `base * (ambient + sun * max(n.sun * (1 - wrap) + wrap, 0))` plus a white highlight, or the
+  game's own `shade` callback. Colours are rounded as the games round them, and the expressions are the games' own,
+  so a game moved onto it draws the same bytes (`dgk_model_colour` is the corner's colour alone; dgk's tests check
+  it against Pilot Islands' and Echoes' code on 20,000 corners).
+
+`mdl.py preview --look echoes|pi|fw` draws the pictures lit as that game lights them (its curve and the file's
+colours, from the preview's light), to judge a model as the game will show it.
 
 ## The pack's sections (for implementers)
 

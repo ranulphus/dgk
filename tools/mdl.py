@@ -3,7 +3,8 @@
 
   mdl.py build FILE.mdl... [-o OUT.PAK] [--c OUT.c --symbol NAME] [--preview DIR] [--gltf DIR] [-q]
   mdl.py check FILE.mdl...                  the report only (budgets, sizes, warnings)
-  mdl.py preview FILE.mdl... --out DIR      pictures: each model from four sides at each level, its clips' frames
+  mdl.py preview FILE.mdl... --out DIR [--look echoes|pi|fw]   pictures: each model from four sides at each level,
+                                           its clips' frames; --look: lit as that game lights it
   mdl.py import FILE.gltf|.glb|.obj -o OUT.mdl [--name NAME] [--budget L,M,H,U] [--scale S]
 
 Errors name the file and line; the exit status is 1 then. Python 3, its standard library only.
@@ -45,7 +46,7 @@ def main(argv):
     i = 0
     while i < len(args):
         a = args[i]
-        if a in ("-o", "--c", "--symbol", "--preview", "--gltf", "--out", "--name", "--budget", "--scale"):
+        if a in ("-o", "--c", "--symbol", "--preview", "--gltf", "--out", "--name", "--budget", "--scale", "--look"):
             if i + 1 >= len(args):
                 sys.stderr.write("mdl: %s needs a value\n" % a)
                 return 1
@@ -104,7 +105,7 @@ def main(argv):
             from mdl import preview
             os.makedirs(outdir, exist_ok=True)
             for m in models:
-                for path in preview.render(m, outdir):
+                for path in preview.render(m, outdir, look=opts.get("--look")):
                     if "-q" not in opts:
                         sys.stdout.write("preview %s\n" % path)
         return 0

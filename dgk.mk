@@ -9,8 +9,8 @@
 # container mounts this checkout there with MGA_EXTRA_DIR=$(DGK).
 
 DGK_SRCS     := $(addprefix $(DGK)/src/,base.c cfg.c log.c app.c gfx.c text.c mix.c test.c pak.c replay.c \
-                  bench.c save.c path.c dosmath.c model.c modeldraw.c)
-# (src/model.c, modeldraw.c: models made by tools/mdl from the text format, docs/models.md.)
+                  bench.c save.c path.c dosmath.c model.c modelshade.c modeldraw.c modelrender.c)
+# (src/model.c, modelshade.c, modeldraw.c, modelrender.c: models made by tools/mdl from the text format, docs/models.md.)
 # (src/dosmath.c: on DOS sqrtf by the x87, the same results as libm's; a game's -DDGK_X87_MATH in its DOS flags
 # takes sinf, cosf, atan2f and the rest from libc's x87 doubles too, its link then -lc before -lm.)
 DGK_SDL      := $(DGK)/src/plat_sdl.c

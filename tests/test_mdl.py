@@ -187,6 +187,14 @@ class Outputs(unittest.TestCase):
         for p in paths:
             with open(p, "rb") as f:
                 self.assertEqual(f.read(8), b"\x89PNG\r\n\x1a\n")
+        for look in ("echoes", "pi", "fw"):
+            ld = os.path.join(d, look)
+            os.makedirs(ld)
+            for p in preview.render(walker, ld, size=64, look=look):
+                with open(p, "rb") as f:
+                    self.assertEqual(f.read(8), b"\x89PNG\r\n\x1a\n")
+        with self.assertRaises(ValueError):
+            preview.render(walker, d, look="nope")
         out = os.path.join(d, "walker.gltf")
         gltf.export(walker, out)
         with open(out) as f:

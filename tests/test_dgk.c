@@ -10,6 +10,7 @@
 #include "dgk/log.h"
 #include "dgk/vec.h"
 #include "dgk/model.h"
+#include "dgk/modelrender.h"
 #include <math.h>
 #include <stdlib.h>
 #include "plat.h"
@@ -666,6 +667,243 @@ static void models(void)
     dgk_models_free(&lib);
 }
 
+/* ---- the renderer's colours, bit for bit the games' own (2026-12-15) ---------------------------------------------- */
+
+static uint32_t rng = 12345;
+static float frand(void)                    /* -1 .. 1 */
+{
+    rng = rng * 1103515245u + 12345u;
+    return (float)((rng >> 8) & 0xffff) / 32767.5f - 1.0f;
+}
+
+static void unit3(float v[3])
+{
+    float l = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    v[0] /= l, v[1] /= l, v[2] /= l;
+}
+
+/* Pilot Islands' craft.c model_draw, a vertex (as it was, 2026-12-15). */
+static void pi_vertex(const float sun[3], const float amb_rgb[3], const float sun_rgb[3], const float n[3],
+                      const uint8_t rgba[4], int painted, int unlit, const float *livery, uint8_t out[4])
+{
+    float hx = sun[0], hy = sun[1] + 1, hz = sun[2], hl, sun_k, wx = n[0], wy = n[1], wz = n[2], d, h;
+    int k;
+    hl = sqrtf(hx * hx + hy * hy + hz * hz);
+    hx /= hl;
+    hy /= hl;
+    hz /= hl;
+    sun_k = (sun_rgb[0] + sun_rgb[1] + sun_rgb[2]) / 1.35f;
+    if (unlit) {
+        memcpy(out, rgba, 4);
+        return;
+    }
+    d = wx * sun[0] + wy * sun[1] + wz * sun[2];
+    h = wx * hx + wy * hy + wz * hz;
+    d = d > 0 ? d : 0;
+    h = h > 0 ? h : 0;
+    h *= h; h *= h; h *= h; h *= h;
+    h *= 0.35f * sun_k;
+    for (k = 0; k < 3; k++) {
+        float base = livery && painted ? livery[k] : rgba[k] * (1.0f / 255);
+        float cc = base * (amb_rgb[k] + sun_rgb[k] * d) + h;
+        out[k] = (uint8_t)(cc >= 1 ? 255 : cc * 255);
+    }
+    out[3] = 255;
+}
+
+/* Echoes' shipmesh.c, a corner (as it was, 2026-12-15): its roles' colours, glass's glint, the fog. */
+static const float ev_role_rgb[5][3] = { { 0.56f, 0.62f, 0.70f }, { 0.86f, 0.52f, 0.18f }, { 0.10f, 0.16f, 0.26f },
+                                         { 0.30f, 0.30f, 0.32f }, { 1.0f, 0.7f, 0.35f } };
+static void ev_corner(const float sun[3], const float nw[3], int role, const float *paint, const float fog_rgb[3],
+                      float fog, uint8_t out[4])
+{
+    float nd, shade, rgb[3], w;
+    int k;
+    nd = nw[0] * sun[0] + nw[1] * sun[1] + nw[2] * sun[2];
+    w = nd * 0.65f + 0.35f;
+    shade = 0.46f + 0.54f * (w > 1 ? 1 : w > 0 ? w : 0) + (role == 2 && nd > 0.6f ? 0.3f : 0);
+    for (k = 0; k < 3; k++)
+        rgb[k] = ((role == 0 && paint ? paint[k] : ev_role_rgb[role][k]) * shade * (1 - fog) + fog_rgb[k] * fog) *
+                 255.0f;
+    for (k = 0; k < 3; k++)
+        out[k] = (uint8_t)(rgb[k] > 255 ? 255 : rgb[k] < 0 ? 0 : rgb[k]);
+    out[3] = 255;
+}
+
+typedef struct ev_ctx {
+    const float *sun, *paint;
+    int role;
+} ev_ctx;
+
+static float ev_shade(const dgk_model_light *l, const dgk_model_material *mat, const float n[3], float base[3])
+{
+    const ev_ctx *c = (const ev_ctx *)l->ctx;
+    float nd, w, shade;
+    int k;
+    (void)mat;
+    nd = n[0] * c->sun[0] + n[1] * c->sun[1] + n[2] * c->sun[2];
+    w = nd * 0.65f + 0.35f;
+    shade = 0.46f + 0.54f * (w > 1 ? 1 : w > 0 ? w : 0) + (c->role == 2 && nd > 0.6f ? 0.3f : 0);
+    for (k = 0; k < 3; k++)
+        base[k] = c->role == 0 && c->paint ? c->paint[k] : ev_role_rgb[c->role][k];
+    return shade;
+}
+
+static void shading(void)
+{
+    int i, bad_pi = 0, bad_ev = 0, k;
+    for (i = 0; i < 20000; i++) {
+        float sun[3], n[3], amb[3], srgb[3], livery[3], hx, hy, hz, hl, fog_rgb[3], fog;
+        uint8_t rgba[4], want[4], got[4];
+        dgk_model_material mat;
+        dgk_model_light l;
+        int painted = i % 3 == 0, unlit = i % 17 == 0;
+        for (k = 0; k < 3; k++) {
+            sun[k] = frand();
+            n[k] = frand();
+            amb[k] = 0.3f + 0.2f * frand();
+            srgb[k] = 0.8f + 0.2f * frand();
+            livery[k] = 0.5f + 0.5f * frand();
+            fog_rgb[k] = 0.5f + 0.5f * frand();
+            rgba[k] = (uint8_t)(128 + 127 * frand());
+        }
+        rgba[3] = 255;
+        unit3(sun);
+        unit3(n);
+        memset(&mat, 0, sizeof mat);
+        memcpy(mat.rgba, rgba, 4);
+        mat.name = mat.glow = mat.texture = "";
+        mat.flags = (painted ? DGK_MAT_PAINT : 0) | (unlit ? DGK_MAT_UNLIT : 0);
+        /* Pilot Islands: the curve */
+        memset(&l, 0, sizeof l);
+        memcpy(l.sun, sun, sizeof sun);
+        memcpy(l.ambient_rgb, amb, sizeof amb);
+        memcpy(l.sun_rgb, srgb, sizeof srgb);
+        hx = sun[0], hy = sun[1] + 1, hz = sun[2];
+        hl = sqrtf(hx * hx + hy * hy + hz * hz);
+        l.spec_h[0] = hx / hl, l.spec_h[1] = hy / hl, l.spec_h[2] = hz / hl;
+        l.spec_k = 0.35f;
+        l.spec_k2 = (srgb[0] + srgb[1] + srgb[2]) / 1.35f;
+        l.spec_squares = 4;
+        l.paint = (const float (*)[3])livery;
+        pi_vertex(sun, amb, srgb, n, rgba, painted, unlit, livery, want);
+        dgk_model_colour(&l, &mat, n, got);
+        bad_pi += memcmp(want, got, 4) != 0;
+        /* Echoes: its shade, fogged */
+        {
+            ev_ctx c;
+            int role = i % 4;
+            fog = i % 5 == 0 ? 0 : 0.5f + 0.5f * frand();
+            mat.flags = 0;
+            c.sun = sun, c.paint = i % 2 ? livery : NULL, c.role = role;
+            memset(&l, 0, sizeof l);
+            memcpy(l.sun, sun, sizeof sun);
+            memcpy(l.fog_rgb, fog_rgb, sizeof fog_rgb);
+            l.fog = fog;
+            l.ctx = &c;
+            l.shade = ev_shade;
+            ev_corner(sun, n, role, c.paint, fog_rgb, fog, want);
+            dgk_model_colour(&l, &mat, n, got);
+            bad_ev += memcmp(want, got, 4) != 0;
+        }
+    }
+    CHECK(bad_pi == 0, "the curve as Pilot Islands' craft.c: %d of 20000 differ", bad_pi);
+    CHECK(bad_ev == 0, "a shade as Echoes' shipmesh.c: %d of 20000 differ", bad_ev);
+}
+
+/* dgk_model_fill as Fifth Wheel's vehmodel.c add_node (as it was): its corners, normals and colours in order. */
+typedef struct fw_sink {
+    float p[8192][3], n[8192][3];
+    uint32_t rgb[8192];
+    int nv, tri[8192][3], nt;
+} fw_sink;
+
+static int fw_vertex(void *ctx, const float p[3], const float n[3], const float uv[2], uint32_t base,
+                     const dgk_model_material *mat)
+{
+    fw_sink *s = (fw_sink *)ctx;
+    (void)uv, (void)mat;
+    memcpy(s->p[s->nv], p, 12);
+    memcpy(s->n[s->nv], n, 12);
+    s->rgb[s->nv] = base;
+    return s->nv++;
+}
+
+static void fw_tri(void *ctx, int a, int b, int c)
+{
+    fw_sink *s = (fw_sink *)ctx;
+    s->tri[s->nt][0] = a, s->tri[s->nt][1] = b, s->tri[s->nt][2] = c;
+    s->nt++;
+}
+
+static void fill_as_fw(void)
+{
+    static const float basis[9] = { 0, 0, 1, 0, 1, 0, 1, 0, 0 };
+    static fw_sink got, want;
+    static float world[DGK_MODEL_NODES_MAX][12];
+    static const uint32_t paint[4] = { 0x123456, 0xabcdef, 0x123456, 0xabcdef };
+    dgk_models lib;
+    const dgk_model *m;
+    dgk_model_pose pose;
+    dgk_model_sink s;
+    uint32_t i;
+    int bad = 0, level;
+    if (dgk_models_load(&lib, "build/test_models.pak", basis) || !(m = dgk_model_find(&lib, "cart"))) {
+        CHECK(0, "fill: the test pack");
+        return;
+    }
+    dgk_model_pose_rest(m, &pose);
+    dgk_model_pose_world(m, &pose, world);
+    s.vertex = fw_vertex;
+    s.tri = fw_tri;
+    for (level = 0; level < DGK_MODEL_LEVELS; level++)
+        for (i = 0; i < m->nnodes; i++) {
+            const dgk_model_mesh *mesh = dgk_model_mesh_at(m, (int)i, level);
+            const float *w = world[i];
+            static int made[4096];
+            static uint32_t made_rgb[4096];
+            uint32_t r, k;
+            memset(&got, 0, sizeof got);
+            memset(&want, 0, sizeof want);
+            s.ctx = &got;
+            dgk_model_fill(m, (int)i, level, w, paint, &s);
+            if (mesh) {                                 /* add_node, as Fifth Wheel had it */
+                for (k = 0; k < mesh->nv; k++)
+                    made[k] = -1;
+                for (r = 0; r < mesh->nruns; r++) {
+                    const dgk_model_material *mat = &m->materials[mesh->runs[r].material];
+                    uint32_t rgb = (uint32_t)mat->rgba[0] << 16 | (uint32_t)mat->rgba[1] << 8 | mat->rgba[2];
+                    int t[3];
+                    if ((mat->flags & DGK_MAT_PAINT))
+                        rgb = paint[mat->paint & 1];
+                    for (k = 0; k < mesh->runs[r].count; k++) {
+                        uint32_t v = mesh->idx[mesh->runs[r].first + k];
+                        if (made[v] < 0 || made_rgb[v] != rgb) {
+                            const dgk_model_vertex *mv = &mesh->v[v];
+                            float p[3], n[3];
+                            int j;
+                            for (j = 0; j < 3; j++) {
+                                p[j] = w[j * 3] * mv->pos[0] + w[j * 3 + 1] * mv->pos[1] + w[j * 3 + 2] * mv->pos[2] +
+                                       w[9 + j];
+                                n[j] = w[j * 3] * mv->nrm[0] + w[j * 3 + 1] * mv->nrm[1] + w[j * 3 + 2] * mv->nrm[2];
+                            }
+                            made[v] = fw_vertex(&want, p, n, mv->uv, rgb, mat);
+                            made_rgb[v] = rgb;
+                        }
+                        t[k % 3] = made[v];
+                        if (k % 3 == 2)
+                            fw_tri(&want, t[0], t[1], t[2]);
+                    }
+                }
+            }
+            bad += got.nv != want.nv || got.nt != want.nt || memcmp(got.p, want.p, sizeof got.p) ||
+                   memcmp(got.n, want.n, sizeof got.n) || memcmp(got.rgb, want.rgb, sizeof got.rgb) ||
+                   memcmp(got.tri, want.tri, sizeof got.tri);
+        }
+    CHECK(bad == 0, "fill as Fifth Wheel's add_node: %d nodes at levels differ", bad);
+    dgk_models_free(&lib);
+}
+
 static void put32(uint8_t *p, uint32_t v)
 {
     p[0] = (uint8_t)v, p[1] = (uint8_t)(v >> 8), p[2] = (uint8_t)(v >> 16), p[3] = (uint8_t)(v >> 24);
@@ -716,6 +954,8 @@ int main(void)
     network();
     models();
     pak_wrap();
+    shading();
+    fill_as_fw();
     printf("test_dgk: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

@@ -19,7 +19,7 @@ import os
 import sys
 from array import array
 
-from .model import (LEVELS, LEVEL_NAMES, F_GLOW, F_UNLIT, F_TWO_SIDED, pose_world, clip_angles, world_tris,
+from .model import (LEVELS, LEVEL_NAMES, F_GLOW, F_UNLIT, F_TWO_SIDED, F_GLASS, pose_world, clip_angles, world_tris,
                     apply3, add, sub, dot, cross, unit, bounds)
 from .png import write_png
 
@@ -228,8 +228,49 @@ def palettes(materials):
         for k in range(SHADES):
             f = k / (SHADES - 1) * SHADE_MAX if lit else 1.0
             steps.append(rgb(min(255, r * f), min(255, g * f), min(255, b * f)))
-        out.append(([steps[0]] * PAD + steps + [steps[-1]] * PAD, lit, m.alpha, bool(m.flags & F_TWO_SIDED)))
+        out.append(([steps[0]] * PAD + steps + [steps[-1]] * PAD, lit, m.alpha, bool(m.flags & F_TWO_SIDED), m))
     return out
+
+
+# ---- the games' looks (--look NAME): each game's own lighting of a corner (dgk_model_colour's curves, 2026-12-15),
+# from the preview's light (LIGHT) so every side still reads; the file's colours, the model's own paint ---------------
+
+def _look_echoes(n, m):
+    """Echoes' shipmesh: ambient 0.46, sun 0.54 wrapped 0.35, glass's glint (+0.3 facing the sun)."""
+    if m.flags & (F_GLOW | F_UNLIT):
+        return m.rgb
+    nd = dot(n, LIGHT)
+    w = nd * 0.65 + 0.35
+    shade = 0.46 + 0.54 * min(1.0, max(0.0, w)) + (0.3 if m.flags & F_GLASS and nd > 0.6 else 0.0)
+    return tuple(max(0, min(255, int(c * shade))) for c in m.rgb)
+
+
+_PI_H = unit((LIGHT[0], LIGHT[1] + 1.0, LIGHT[2]))
+
+
+def _look_pi(n, m):
+    """Pilot Islands' craft.c: ambient 0.45, sun 0.7 (its terrain's day), a white glint between the sun and up."""
+    if m.flags & (F_GLOW | F_UNLIT):
+        return m.rgb
+    d = max(0.0, dot(n, LIGHT))
+    h = max(0.0, dot(n, _PI_H)) ** 16 * 0.35 * (2.1 / 1.35)
+    return tuple(255 if cc >= 1 else int(cc * 255) for cc in (c / 255.0 * (0.45 + 0.7 * d) + h for c in m.rgb))
+
+
+_FW_H = (-0.257, 0.935, -0.24)                 # (Fifth Wheel's overhead glint, in the models' frame)
+
+
+def _look_fw(n, m):
+    """Fifth Wheel's mesh.c: 0.58 + 0.42 of the sun, a fixed overhead glint, truncated."""
+    if m.flags & (F_GLOW | F_UNLIT):
+        return m.rgb
+    light = 0.58 + 0.42 * max(0.0, dot(n, LIGHT))
+    g = int(255 * 0.5 * max(0.0, dot(n, _FW_H)) ** 16)
+    return tuple(min(255, int(min(255.0, c * light)) + g) for c in m.rgb)
+
+
+LOOKS = {"echoes": _look_echoes, "pi": _look_pi, "fw": _look_fw}
+_look = None                                    # render()'s look, while it draws
 
 
 def shade_index(n, view, lit):
@@ -270,7 +311,7 @@ class Picture:
 
     def _tri(self, tri, pals, alpha):
         p, n, mi = tri
-        pal, lit, _, two_sided = pals[mi]
+        pal, lit, _, two_sided, mat = pals[mi]
         view, size = self.view, self.size
         (x0, y0, z0), (x1, y1, z1), (x2, y2, z2) = (self.project(q) for q in p)
         area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)
@@ -278,6 +319,8 @@ class Picture:
             return                                      # edge-on
         if two_sided and dot(cross(sub(p[1], p[0]), sub(p[2], p[0])), view.d) < 0:
             n = tuple((-q[0], -q[1], -q[2]) for q in n)   # its back seen: lit as its front
+        if _look:
+            return self._tri_rgb(p, n, mat, alpha)
         i0, i1, i2 = (shade_index(q, view, lit) for q in n)
         # depth and shade are planes over the picture: their steps a pixel across and down
         dzdx = ((z1 - z0) * (y2 - y0) - (z2 - z0) * (y1 - y0)) / area
@@ -316,6 +359,50 @@ class Picture:
                         px[o] = _blend(pal[int(i)], px[o], alpha)
                 z += dzdx
                 i += didx
+
+    def _tri_rgb(self, p, n, mat, alpha):
+        """A triangle in a game's look: each corner's colour by the game's lighting, blended across (Gouraud)."""
+        size = self.size
+        (x0, y0, z0), (x1, y1, z1), (x2, y2, z2) = (self.project(q) for q in p)
+        area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)
+        c0, c1, c2 = (LOOKS[_look](q, mat) for q in n)
+        dzdx = ((z1 - z0) * (y2 - y0) - (z2 - z0) * (y1 - y0)) / area
+        dzdy = ((x1 - x0) * (z2 - z0) - (x2 - x0) * (z1 - z0)) / area
+        dc = [(((c1[k] - c0[k]) * (y2 - y0) - (c2[k] - c0[k]) * (y1 - y0)) / area,
+               ((x1 - x0) * (c2[k] - c0[k]) - (x2 - x0) * (c1[k] - c0[k])) / area) for k in range(3)]
+        (ax, ay), (bx, by), (cx, cy) = sorted(((x0, y0), (x1, y1), (x2, y2)), key=lambda c: c[1])
+        ya, yb = max(0, math.ceil(ay - 0.5)), min(size - 1, math.floor(cy - 0.5))
+        px, zb = self.canvas.px, self.depth
+        for y in range(ya, yb + 1):
+            yc = y + 0.5
+            xl = ax + (yc - ay) * (cx - ax) / (cy - ay)
+            if yc < by:
+                xr = ax + (yc - ay) * (bx - ax) / (by - ay)
+            elif cy > by:
+                xr = bx + (yc - by) * (cx - bx) / (cy - by)
+            else:
+                xr = bx
+            if xl > xr:
+                xl, xr = xr, xl
+            xa, xb = max(0, math.ceil(xl - 0.5 - 1e-7)), min(size - 1, math.floor(xr - 0.5 + 1e-7))
+            if xa > xb:
+                continue
+            fx, fy = xa + 0.5 - x0, yc - y0
+            z = z0 + dzdx * fx + dzdy * fy
+            col = [c0[k] + dc[k][0] * fx + dc[k][1] * fy for k in range(3)]
+            row = y * size
+            for o in range(row + xa, row + xb + 1):
+                d = zb[o]
+                if d is None or z > d:
+                    c = rgb(*(max(0, min(255, int(v))) for v in col))
+                    if alpha is None:
+                        zb[o] = z
+                        px[o] = c
+                    else:
+                        px[o] = _blend(c, px[o], alpha)
+                z += dzdx
+                for k in range(3):
+                    col[k] += dc[k][0]
 
     def _outline(self):
         """A dark line inside the model's edge against the background, and a darker one where a nearer part
@@ -459,13 +546,21 @@ def draw_axes(cv, x, y, view):
 
 # ---- the sheets ----------------------------------------------------------------------------------------------------
 
-def render(model, outdir, size=192):
-    """The model's contact sheet and its clips' strips into outdir: the paths written."""
-    paths = [os.path.join(outdir, model.name + ".png")]
-    contact_sheet(model, size).save(paths[0])
-    for clip in model.clips:
-        paths.append(os.path.join(outdir, "%s-%s.png" % (model.name, clip.name)))
-        clip_strip(model, clip, size).save(paths[-1])
+def render(model, outdir, size=192, look=None):
+    """The model's contact sheet and its clips' strips into outdir: the paths written. look: a game's lighting
+    (LOOKS: echoes, pi, fw), else the clearest."""
+    global _look
+    if look and look not in LOOKS:
+        raise ValueError("--look: one of %s" % ", ".join(sorted(LOOKS)))
+    _look = look
+    try:
+        paths = [os.path.join(outdir, model.name + ".png")]
+        contact_sheet(model, size).save(paths[0])
+        for clip in model.clips:
+            paths.append(os.path.join(outdir, "%s-%s.png" % (model.name, clip.name)))
+            clip_strip(model, clip, size).save(paths[-1])
+    finally:
+        _look = None
     return paths
 
 

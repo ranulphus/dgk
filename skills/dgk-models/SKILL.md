@@ -22,6 +22,7 @@ fix what's wrong. Procedural content (terrain, plants, rocks) is not made this w
 
 ```
 python3 $DGK/tools/mdl.py build data/models/FILE.mdl --preview out/models
+python3 $DGK/tools/mdl.py preview data/models/FILE.mdl --out out/models-game --look echoes   # (or pi, fw)
 ```
 
 1. Read the report: each model's size in metres, triangles at each level against its budget, nodes, points, warnings.
@@ -30,7 +31,9 @@ python3 $DGK/tools/mdl.py build data/models/FILE.mdl --preview out/models
    level) and `out/models/MODEL-CLIP.png` for each clip. Check: the front is the front (+z); the right view shows the
    model's right side (+x); parts touch where they should; nothing floats or pokes through; the points' markers are
    where they belong; the levels degrade gracefully; a walk looks like a walk.
-3. Change the text and build again until it's right. Then build the game as its Makefile does.
+3. Look at it in its game's light too (`--look`: that game's own lighting and the file's colours), since that is
+   how players will see it.
+4. Change the text and build again until it's right. Then build the game as its Makefile does.
 
 ## Rules
 
