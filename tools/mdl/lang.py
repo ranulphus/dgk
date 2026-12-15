@@ -430,7 +430,8 @@ class Builder:
             return
         if kw == "split":
             if len(st.args) != 1:
-                raise ModelError(st.where, "split L,M,H,U: each level's triangles split into four this many times (0 to 3)")
+                raise ModelError(st.where, "split L,M,H,U: each level's triangles split into four this many times "
+                                           "(0 to 3)")
             vals = [int(v) for v in levels_of(st.args[0], self.model_env, st.where)]
             if any(not 0 <= v <= 3 for v in vals):
                 raise ModelError(st.where, "split: 0 to 3 a level (each one makes four triangles of one)")

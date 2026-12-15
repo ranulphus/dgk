@@ -29,7 +29,10 @@ enum {
 int dgk_net_status(void);               /* asked once, then remembered */
 int dgk_net_start(void);                /* 0: ENet ready (status OK); -1 otherwise */
 uint32_t dgk_net_ms(void);              /* ENet's clock in ms (0 without a network) */
-/* enet_host_service, ms at most (0: what has come), in slices on DOS with dgk serviced between: > 0 an event */
+/* enet_host_service, ms at most (0: what has come), in slices on DOS with dgk serviced between: > 0 an event. On DOS
+ * wait through this, or call enet_host_service with 0 alone: ENet's own wait there spins (it can't block without
+ * select, which DJGPP times by the BIOS tick, still under GLOS's waits), so a timeout given to ENet directly holds
+ * dgk's sound and music for that long. */
 int dgk_net_service(ENetHost *host, ENetEvent *event, int ms);
 
 /* UDP: a non-blocking socket, broadcasts allowed; bound to port (shared with others, SO_REUSEADDR), or with

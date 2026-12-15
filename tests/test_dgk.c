@@ -667,7 +667,7 @@ static void models(void)
     dgk_models_free(&lib);
 }
 
-/* ---- the renderer's colours, bit for bit the games' own (2026-12-15) ---------------------------------------------- */
+/* ---- the renderer's colours, bit for bit the games' own (2026-12-15) -------------------------------------------- */
 
 static uint32_t rng = 12345;
 static float frand(void)                    /* -1 .. 1 */

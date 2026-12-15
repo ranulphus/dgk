@@ -347,7 +347,8 @@ static uint32_t render_gl(const dgk_model *m, int level, const float (*world)[12
             }
             for (rr = 0; rr < 3; rr++)                  /* the node's turn into the world (craft.c's) */
                 for (c = 0; c < 3; c++)
-                    nt[rr * 3 + c] = at->rot ? at->rot[rr] * w[c] + at->rot[3 + rr] * w[3 + c] + at->rot[6 + rr] * w[6 + c]
+                    nt[rr * 3 + c] = at->rot ? at->rot[rr] * w[c] + at->rot[3 + rr] * w[3 + c] +
+                                               at->rot[6 + rr] * w[6 + c]
                                              : w[rr * 3 + c];
             for (r = 0; r < ms->nruns; r++) {           /* each vertex lit once, by its run's material */
                 const dgk_model_material *mat = &m->materials[ms->runs[r].material];

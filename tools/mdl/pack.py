@@ -56,7 +56,8 @@ def build_pack(models):
     aos = bytearray()                       # (format 1.1) MVAO: a byte a vertex, if any model bakes shading
     nverts = 0
     for m in models:
-        first_node, first_point, first_clip, first_mat, first_tex = len(nods), len(pnts), len(clps), len(mats), len(texs)
+        first_node, first_point, first_clip = len(nods), len(pnts), len(clps)
+        first_mat, first_tex = len(mats), len(texs)
         for mt in m.materials:
             mats.append(struct.pack("<I4BIIIfI", S(mt.name), *(mt.rgb + (mt.alpha,)), mt.flags, mt.paint,
                                     S(mt.glow), mt.glint, S(mt.texture)))

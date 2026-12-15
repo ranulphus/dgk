@@ -290,7 +290,8 @@ class Look(unittest.TestCase):
                 e = tuple(sorted((tuple(round(c, 9) for c in t.p[i]), tuple(round(c, 9) for c in t.p[(i + 1) % 3]))))
                 edges[e] = edges.get(e, 0) + 1
         self.assertEqual(set(edges.values()), {2})
-        self.assertRaises(lang.ModelError, build_text, "material m rgb 1 2 3\nmodel a\nsplit 4\nbox at 0 0 0 size 1 1 1 mat m\n")
+        self.assertRaises(lang.ModelError, build_text,
+                          "material m rgb 1 2 3\nmodel a\nsplit 4\nbox at 0 0 0 size 1 1 1 mat m\n")
 
     def test_shine(self):
         m = build_text("material m rgb 1 2 3 shine 0.6\nmodel a\nbox at 0 0 0 size 1 1 1 mat m\n")[0]

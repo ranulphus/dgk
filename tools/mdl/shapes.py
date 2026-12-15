@@ -393,7 +393,8 @@ def loft(rings, sides=8, smooth=True, cap=True):
         return []
     pts = []
     for z, w, hgt, dx, dy in rings:
-        pts.append([(dx + math.cos(2 * math.pi * s / sides) * w / 2, dy + math.sin(2 * math.pi * s / sides) * hgt / 2, z)
+        pts.append([(dx + math.cos(2 * math.pi * s / sides) * w / 2,
+                     dy + math.sin(2 * math.pi * s / sides) * hgt / 2, z)
                     for s in range(sides)])
     nrm = []
     mid = (rings[0][0] + rings[-1][0]) / 2
@@ -537,7 +538,8 @@ def extrude(poly, depth):
     out = []
     for a, b, c in _ear_clip(poly):
         out.append((((poly[a][0], poly[a][1], hz), (poly[b][0], poly[b][1], hz), (poly[c][0], poly[c][1], hz)), None))
-        out.append((((poly[a][0], poly[a][1], -hz), (poly[c][0], poly[c][1], -hz), (poly[b][0], poly[b][1], -hz)), None))
+        out.append((((poly[a][0], poly[a][1], -hz), (poly[c][0], poly[c][1], -hz), (poly[b][0], poly[b][1], -hz)),
+                    None))
     area = sum(poly[i][0] * poly[(i + 1) % len(poly)][1] - poly[(i + 1) % len(poly)][0] * poly[i][1]
                for i in range(len(poly)))
     for i in range(len(poly)):
