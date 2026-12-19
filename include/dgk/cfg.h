@@ -7,7 +7,9 @@
 
 #include "dgk/base.h"
 
-#define DGK_CFG_MAX 48
+/* Settings a file may hold (Fifth Wheel's BUDGET.CFG has 70: the 48 this was dropped the rest without a word,
+ * DOS-GL 2026-12-19). One past it is refused and logged. */
+#define DGK_CFG_MAX 128
 
 typedef struct dgk_cfg {
     int n;
@@ -19,7 +21,7 @@ int  dgk_cfg_load(dgk_cfg *c, const char *path);    /* 0 if read; c is emptied f
 int  dgk_cfg_save(const dgk_cfg *c, const char *path);
 const char *dgk_cfg_get(const dgk_cfg *c, const char *key);   /* NULL if unset */
 int  dgk_cfg_int(const dgk_cfg *c, const char *key, int fallback);
-void dgk_cfg_set(dgk_cfg *c, const char *key, const char *value);
+void dgk_cfg_set(dgk_cfg *c, const char *key, const char *value);   /* (full: refused, logged) */
 void dgk_cfg_set_int(dgk_cfg *c, const char *key, int value);
 
 #endif

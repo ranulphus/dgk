@@ -1,5 +1,6 @@
 /* cfg.c - settings files (see dgk/cfg.h). */
 #include "dgk/cfg.h"
+#include "dgk/log.h"
 #include "dgk/save.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -74,8 +75,10 @@ void dgk_cfg_set(dgk_cfg *c, const char *key, const char *value)
     for (i = 0; i < c->n && strcmp(c->key[i], key); i++)
         continue;
     if (i == c->n) {
-        if (c->n == DGK_CFG_MAX)
+        if (c->n == DGK_CFG_MAX) {
+            dgk_log("DGK-ERROR cfg: more than %d settings: %s dropped", DGK_CFG_MAX, key);
             return;
+        }
         c->n++;
         snprintf(c->key[i], sizeof c->key[i], "%s", key);
     }

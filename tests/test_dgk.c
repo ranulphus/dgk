@@ -2,6 +2,7 @@
  * fake platform (no SDL, no GL), so its input handling is checked tick by
  * tick, the vector helpers, the music (GLOS's FM driver on ymfm) and the network (loopback). */
 #include "dgk/app.h"
+#include "dgk/cfg.h"
 #include "dgk/midi.h"
 #include "dgk/tune.h"
 #include "dgk/mix.h"
@@ -996,6 +997,36 @@ static void put32(uint8_t *p, uint32_t v)
 }
 
 /* Packs whose sizes would wrap 32 bits past the checks: refused before anything outside them is read. */
+/* Settings files: well past 48 settings (Fifth Wheel's BUDGET.CFG has 70) set, saved and read back; one past
+ * DGK_CFG_MAX refused. */
+static void settings(void)
+{
+    static dgk_cfg c, back;
+    const char *path = "build/test_settings.cfg";
+    char key[32], want[16];
+    int i, bad = 0;
+    dgk_cfg_load(&c, "build/no such file.cfg");
+    for (i = 0; i < 100; i++) {
+        snprintf(key, sizeof key, "preset%d.key%d", i / 10, i);
+        dgk_cfg_set_int(&c, key, i * 7);
+    }
+    CHECK(c.n == 100 && dgk_cfg_int(&c, "preset9.key99", -1) == 693, "100 settings held: %d", c.n);
+    CHECK(dgk_cfg_save(&c, path) == 0 && dgk_cfg_load(&back, path) == 0 && back.n == 100, "saved and read back: %d",
+          back.n);
+    for (i = 0; i < 100; i++) {
+        snprintf(key, sizeof key, "preset%d.key%d", i / 10, i);
+        snprintf(want, sizeof want, "%d", i * 7);
+        bad += !dgk_cfg_get(&back, key) || strcmp(dgk_cfg_get(&back, key), want) != 0;
+    }
+    CHECK(bad == 0, "each read back as written: %d wrong", bad);
+    for (i = 100; i < DGK_CFG_MAX + 1; i++) {
+        snprintf(key, sizeof key, "more%d", i);
+        dgk_cfg_set(&c, key, "1");
+    }
+    CHECK(c.n == DGK_CFG_MAX && !dgk_cfg_get(&c, key), "one past %d refused", DGK_CFG_MAX);
+    remove(path);
+}
+
 static void pak_wrap(void)
 {
     static uint8_t b[64];
@@ -1040,6 +1071,7 @@ int main(void)
     network();
     models();
     pak_wrap();
+    settings();
     shading();
     fill_as_fw();
     baked_shading();
