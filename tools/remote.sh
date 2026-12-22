@@ -73,7 +73,6 @@ paths=("$(optdir WATCOM)" "$(optdir DJGPP_PREFIX)" "$box" .cache/mga-glide/86box
 present=()
 for p in "${paths[@]}"; do [ -n "$p" ] && [ -e "$HOME/$p" ] && present+=("$p"); done
 
-ssh_() { ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=30 "$host" "$@"; }
 tree() {  # SRC DEST: a checkout's files as git sees them (its .gitignore followed; what it ignores kept there)
     rsync -a --delete --filter=':- .gitignore' --exclude=/.git "$1/" "$host:$2/"   # (.git: a worktree's is a file)
 }
@@ -82,6 +81,9 @@ changes=$([ -z "$(git -C "$game" status --porcelain)" ] || echo ', with changes'
 glos_at=$([ $glos = 1 ] && echo ", GLOS $(git -C "$glosdir" log -1 --format=%h)" || true)
 echo "remote: $name ($(git -C "$game" log -1 --format=%h)$changes), dgk $(git -C "$dgk" log -1 --format=%h)," \
      "RetroGPU $sha$glos_at to $host"
+ssh_() { ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=30 "$host" "$@"; }
+ssh_ "mkdir -p dgk-remote && flock -n dgk-remote/$name.busy true" ||
+    { echo "remote: busy: another run of this checkout ($name) is going on $host" >&2; exit 1; }
 deps=dgk-remote/deps-$name                          # (each game its own dgk and GLOS there: one game's sync never
                                                 #  changes them under another's run; the lock is the run's only)
 ssh_ "mkdir -p dgk-remote/$name $deps/dgk $deps/glos $deps/with dgk-remote/rgpu-snap
@@ -102,11 +104,15 @@ fi
 if ! ssh_ "test -e dgk-remote/rgpu-snap/$sha/.ready"; then
     echo "remote: RetroGPU $sha ($(du -sh "$rgpu" | cut -f1)) sent once"
     rsync -a --chmod=Du+w,Fu+w "$rgpu/" "$host:dgk-remote/rgpu-snap/$sha.part/"
-    # (the last two kept, and any a run there holds: its .inuse, as here)
-    ssh_ "mv dgk-remote/rgpu-snap/$sha.part dgk-remote/rgpu-snap/$sha && cd dgk-remote/rgpu-snap &&
-          ls -1t | grep -v '\\.part\$' | tail -n +3 | while read -r d; do
-              flock -n -x \"\$d/.inuse\" true && chmod -R u+w \"\$d\" && rm -rf \"\$d\"; done"
+    ssh_ "mv dgk-remote/rgpu-snap/$sha.part dgk-remote/rgpu-snap/$sha && chmod -R a-w dgk-remote/rgpu-snap/$sha"
 fi
+# (Read-only there as here: a build that writes into RetroGPU fails in both. Kept: the one sent, one more, any used in
+# the last 3 hours (its .used, touched by each run) and any a run holds (its .inuse); the rest pruned.)
+ssh_ "cd dgk-remote/rgpu-snap && touch $sha.used &&
+      ls -1t | grep -v -e '\\.part\$' -e '\\.used\$' | grep -vx $sha | tail -n +2 | while read -r d; do
+          [ -n \"\$(find \"\$d.used\" -mmin -180 2>/dev/null)\" ] && continue
+          flock -n -x \"\$d/.inuse\" true || continue
+          chmod -R u+w \"\$d\" && rm -rf \"\$d\" \"\$d.used\"; done"
 envs="RETROGPU=\$HOME/dgk-remote/rgpu-snap/$sha DGK=\$HOME/$deps/dgk"
 [ $glos = 0 ] || envs="$envs GLOS=\$HOME/$deps/glos"
 for w in "${withs[@]}"; do
@@ -127,10 +133,14 @@ mkdir -p "\$HOME/.cache/mga-glide/86box-remote-$name/bin" "\$HOME/dgk-remote/$na
 ln -sfn ../../86box/bin/86Box-$key "\$HOME/.cache/mga-glide/86box-remote-$name/bin/86Box"
 ln -sfn ../86box/roms "\$HOME/.cache/mga-glide/86box-remote-$name/roms"
 cd "\$HOME/dgk-remote/$name"
-rm -f out/remote/done out/remote/log
+rm -f out/remote/done out/remote/log out/remote/pid
 cat > out/remote/run.sh <<'RUN'
 cd "\$HOME/dgk-remote/$name"
+echo \$\$ > out/remote/pid
+exec 7>"\$HOME/dgk-remote/$name.busy"; flock -n 7 ||
+    { echo "remote: busy: another run of this checkout" > out/remote/log; echo 99 > out/remote/done; exit; }
 exec 9<"\$HOME/dgk-remote/rgpu-snap/$sha/.inuse"; flock -s 9      # (the snapshot held while this run lasts)
+find out -mindepth 1 -maxdepth 1 ! -name remote -exec rm -rf {} +  # (only this run's out/ comes back)
 flock -n "\$HOME/dgk-remote/.lock" true ||
     echo "remote: queued: another remote run holds \$HOME/dgk-remote/.lock" > out/remote/log
 flock "\$HOME/dgk-remote/.lock" env $envs BOX86_DIR=\$HOME/.cache/mga-glide/86box-remote-$name \
@@ -143,15 +153,23 @@ EOF
 echo "remote: running there: $cmd(log: ~/dgk-remote/$name/out/remote/log on $host)"
 
 # Waited on (a dropped connection is asked again), then its out/ brought back.
-said_queue=0
-until ssh_ "test -f dgk-remote/$name/out/remote/done" 2>/dev/null; do
-    if [ $said_queue = 0 ] && ssh_ "grep -q '^remote: queued' dgk-remote/$name/out/remote/log" 2>/dev/null; then
-        echo "remote: queued behind another remote run on $host"
-        said_queue=1
-    fi
+# (A run gone without its result, killed or the machine restarted, is said, twice seen 30 s apart, not waited on.)
+said_queue=0 gone=0 rc=
+o=dgk-remote/$name/out/remote
+while :; do
+    st=$(ssh_ "if [ -f $o/done ]; then echo done
+               elif p=\$(cat $o/pid 2>/dev/null) && kill -0 \$p 2>/dev/null && grep -q run.sh /proc/\$p/cmdline; then
+                   grep -q '^remote: queued' $o/log 2>/dev/null && echo queued || echo running
+               else echo gone; fi" 2>/dev/null || echo unreachable)
+    case $st in
+        done) rc=$(ssh_ "cat $o/done"); break;;
+        queued) [ $said_queue = 1 ] || { echo "remote: queued behind another remote run on $host"; said_queue=1; };;
+        gone) gone=$((gone + 1))
+              [ $gone -lt 2 ] || { echo "remote: the run there ended without a result" >&2; rc=1; break; };;
+    esac
+    [ "$st" = gone ] || gone=0
     sleep 30
 done
-rc=$(ssh_ "cat dgk-remote/$name/out/remote/done")
 dest=$game/out/remote-${host#*@}-$(date +%Y%m%d-%H%M%S)
 mkdir -p "$dest"
 rsync -a "$host:dgk-remote/$name/out/" "$dest/"
