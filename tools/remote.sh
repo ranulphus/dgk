@@ -59,12 +59,14 @@ exec 8<"$rgpu/.inuse"
 flock -s 8                                      # (held until this script ends: the snapshot isn't pruned meanwhile)
 case $glos in 1) [ -n "$glosdir" ] || { echo "remote: no GLOS checkout (GLOS=, or --no-glos)" >&2; exit 1; };; esac
 
-# The emulator RetroGPU's commit keys (as GLOS's merge-gate.sh keys it), built here by RetroGPU's make 86box.
-box86_commit=$(sed -n 's/^BOX86_COMMIT *:= *//p' "$rgpu/tools/setup/versions.mk")
-key=$( { echo "$box86_commit"; cat "$rgpu/tools/86box/series";
-         grep -v '^#' "$rgpu/tools/86box/series" | while read -r p; do
-             [ -n "$p" ] && cat "$rgpu/tools/86box/patches/$p"; done; } \
-       | sha256sum | cut -c1-16)
+# The emulator RetroGPU's commit keys: its own `make -s box86-key` (RetroGPU cb59bce on: writes and builds nothing);
+# for a snapshot older than that, its recipe (tools/86box/build.sh's, as GLOS's merge-gate.sh had it).
+if ! key=$(make -s -C "$rgpu" box86-key 2>/dev/null) || [ -z "$key" ]; then
+    box86_commit=$(sed -n 's/^BOX86_COMMIT *:= *//p' "$rgpu/tools/setup/versions.mk")
+    key=$( { echo "$box86_commit"; cat "$rgpu/tools/86box/series";
+             grep -v '^#' "$rgpu/tools/86box/series" | while read -r p; do
+                 [ -n "$p" ] && cat "$rgpu/tools/86box/patches/$p"; done; } | sha256sum | cut -c1-16)
+fi
 box=.cache/mga-glide/86box/bin/86Box-$key
 [ -x "$HOME/$box" ] || { echo "remote: no emulator built for RetroGPU $sha here ($box)" >&2; exit 1; }
 optdir() { sed -n "s|^$1 *?= *\$(HOME)/||p" "$rgpu/config.mk"; }
