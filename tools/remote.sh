@@ -1,0 +1,160 @@
+#!/bin/bash
+# remote.sh - a dgk game's long correctness suite run on another machine (devserver by default): the owner's rule of
+# 2026-12-22, long correctness suites there unless they need this PC's benches, serial or a quiet machine. Shared by
+# the dgk games (Echoes of the Void, Fifth Wheel, Pilot Islands). After GLOS's tools/merge-gate.sh (its sync list, its
+# private emulator) and RetroGPU's tools/regress-remote.sh (devserver's rules).
+#
+#   $DGK/tools/remote.sh [options] -- COMMAND...          from the game's checkout
+#
+# Sent there (to ~/dgk-remote/ on the other machine; never its own ~/GLOS, ~/dgk or ~/RetroGPU, which others use):
+#   the game         a checkout of its HEAD (pushed to ~/dgk-remote/<game>.git there), its uncommitted changes laid on
+#                    top (its .gitignore followed: build/ and out/ aren't sent; the copy there keeps its own
+#                    build/ between runs)                                                   -> ~/dgk-remote/<game>
+#   dgk              its files, from $DGK (~/dgk)       -> ~/dgk-remote/deps-<game>/dgk, DGK= (each game its own)
+#   GLOS             the same, from $GLOS (~/GLOS): dgk's music and network libraries build from its sources;
+#                    with --glos-build its build/ too (GLOS PCs in Loop A boot what it built)
+#                                                                     -> ~/dgk-remote/deps-<game>/glos, GLOS=
+#   RetroGPU         one built snapshot, /srv/bulk/rgpu-snap/current or --rgpu DIR, held (flock -s on its .inuse)
+#                    while the run lasts; once a commit, the last two kept there   -> ~/dgk-remote/rgpu-snap/<sha>,
+#                                                                                           RETROGPU=
+#   what Loop A reads, at the same paths under the home: the toolchains RetroGPU's config.mk names (Watcom, DJGPP
+#   with CWSDPMI), the emulator RetroGPU's commit keys and its ROMs, ~/.cache/mga-glide/{loopa,dl,games,glos} and
+#   fixtures/games; with --with NAME=PATH, another tree too -> ~/dgk-remote/deps-<game>/with/NAME, NAME=
+# Run there: in ~/dgk-remote/<game>, one remote run at a time (a lock; the wait is said), detached (setsid: a dropped
+# connection doesn't stop it), niced, with the other machine's limits (LOOPA_MAX_VMS 8, LOOPA_MIN_FREE_MB 8192,
+# LOOPA_OOM_FIRST 1: the owner's of 2026-11-17), its own emulator directory (BOX86_DIR: a run there never relinks
+# anyone's), MGA_EXTRA_DIR its home (the dev container sees all of it). COMMAND runs in the shell, as here: a game's
+# make and scripts call RetroGPU's tools/dev themselves.
+# Back: the game's out/ into out/remote-<host>-<date>/ here; the exit is COMMAND's. Docker only there, nothing on
+# devserver's own system; clear of its G200eR2 and GPU jobs (GLOS and DOS-GL, 2026-12-22).
+#
+# Options: --host USER@HOST (REMOTE_HOST; retro@devserver), --rgpu DIR, --glos-build, --with NAME=PATH, --no-glos.
+set -euo pipefail
+
+host=${REMOTE_HOST:-retro@devserver}
+rgpu= glos_build=0 glos=1
+withs=()
+while [ $# -gt 0 ]; do
+    case $1 in
+        --host) host=$2; shift 2;;
+        --rgpu) rgpu=$2; shift 2;;
+        --glos-build) glos_build=1; shift;;
+        --no-glos) glos=0; shift;;
+        --with) withs+=("$2"); shift 2;;
+        --) shift; break;;
+        -h|--help) sed -n '2,/^set -e/p' "$0" | sed '$d'; exit 0;;
+        *) echo "remote: unknown option $1 (COMMAND goes after --)" >&2; exit 2;;
+    esac
+done
+[ $# -gt 0 ] || { echo "remote: no COMMAND (tools/remote.sh [options] -- COMMAND...)" >&2; exit 2; }
+
+game=$(git rev-parse --show-toplevel)
+name=$(basename "$game")
+dgk=$(cd "${DGK:-$HOME/dgk}" && pwd -P)
+glosdir=$(cd "${GLOS:-$HOME/GLOS}" 2>/dev/null && pwd -P || true)
+rgpu=$(readlink -e "${rgpu:-/srv/bulk/rgpu-snap/current}") || { echo "remote: no RetroGPU snapshot" >&2; exit 1; }
+[ -e "$rgpu/.ready" ] || { echo "remote: $rgpu is not a built snapshot (no .ready)" >&2; exit 1; }
+sha=$(basename "$rgpu")
+exec 8<"$rgpu/.inuse"
+flock -s 8                                      # (held until this script ends: the snapshot isn't pruned meanwhile)
+case $glos in 1) [ -n "$glosdir" ] || { echo "remote: no GLOS checkout (GLOS=, or --no-glos)" >&2; exit 1; };; esac
+
+# The emulator RetroGPU's commit keys (as GLOS's merge-gate.sh keys it), built here by RetroGPU's make 86box.
+box86_commit=$(sed -n 's/^BOX86_COMMIT *:= *//p' "$rgpu/tools/setup/versions.mk")
+key=$( { echo "$box86_commit"; cat "$rgpu/tools/86box/series";
+         grep -v '^#' "$rgpu/tools/86box/series" | while read -r p; do
+             [ -n "$p" ] && cat "$rgpu/tools/86box/patches/$p"; done; } \
+       | sha256sum | cut -c1-16)
+box=.cache/mga-glide/86box/bin/86Box-$key
+[ -x "$HOME/$box" ] || { echo "remote: no emulator built for RetroGPU $sha here ($box)" >&2; exit 1; }
+optdir() { sed -n "s|^$1 *?= *\$(HOME)/||p" "$rgpu/config.mk"; }
+paths=("$(optdir WATCOM)" "$(optdir DJGPP_PREFIX)" "$box" .cache/mga-glide/86box/roms .cache/mga-glide/loopa
+       .cache/mga-glide/dl .cache/mga-glide/games .cache/mga-glide/glos .cache/mga-glide/fixtures/games)
+present=()
+for p in "${paths[@]}"; do [ -n "$p" ] && [ -e "$HOME/$p" ] && present+=("$p"); done
+
+ssh_() { ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=30 "$host" "$@"; }
+tree() {  # SRC DEST: a checkout's files as git sees them (its .gitignore followed; what it ignores kept there)
+    rsync -a --delete --filter=':- .gitignore' --exclude=/.git "$1/" "$host:$2/"   # (.git: a worktree's is a file)
+}
+t0=$(date +%s)
+changes=$([ -z "$(git -C "$game" status --porcelain)" ] || echo ', with changes')
+glos_at=$([ $glos = 1 ] && echo ", GLOS $(git -C "$glosdir" log -1 --format=%h)" || true)
+echo "remote: $name ($(git -C "$game" log -1 --format=%h)$changes), dgk $(git -C "$dgk" log -1 --format=%h)," \
+     "RetroGPU $sha$glos_at to $host"
+deps=dgk-remote/deps-$name                          # (each game its own dgk and GLOS there: one game's sync never
+                                                #  changes them under another's run; the lock is the run's only)
+ssh_ "mkdir -p dgk-remote/$name $deps/dgk $deps/glos $deps/with dgk-remote/rgpu-snap
+      [ -d dgk-remote/$name.git ] || git init -q --bare dgk-remote/$name.git
+      [ -f dgk-remote/$name/.git ] && rm -f dgk-remote/$name/.git
+      [ -d dgk-remote/$name/.git ] ||
+          { git -C dgk-remote/$name init -q && git -C dgk-remote/$name remote add origin \$HOME/dgk-remote/$name.git; }"
+# The game's copy a checkout of its HEAD (RetroGPU's tools/dev mounts a caller's repository by git; the games' build
+# IDs are git describe's), its uncommitted changes laid on top (so the ID says -dirty, as here).
+git -C "$game" push -q --force "$host:dgk-remote/$name.git" "HEAD:refs/heads/remote"
+ssh_ "git -C dgk-remote/$name fetch -q origin remote && git -C dgk-remote/$name checkout -q -f --detach FETCH_HEAD"
+tree "$game" "dgk-remote/$name"
+tree "$dgk" "$deps/dgk"
+if [ $glos = 1 ]; then
+    tree "$glosdir" "$deps/glos"
+    [ $glos_build = 0 ] || rsync -a --delete "$glosdir/build/" "$host:$deps/glos/build/"
+fi
+if ! ssh_ "test -e dgk-remote/rgpu-snap/$sha/.ready"; then
+    echo "remote: RetroGPU $sha ($(du -sh "$rgpu" | cut -f1)) sent once"
+    rsync -a --chmod=Du+w,Fu+w "$rgpu/" "$host:dgk-remote/rgpu-snap/$sha.part/"
+    # (the last two kept, and any a run there holds: its .inuse, as here)
+    ssh_ "mv dgk-remote/rgpu-snap/$sha.part dgk-remote/rgpu-snap/$sha && cd dgk-remote/rgpu-snap &&
+          ls -1t | grep -v '\\.part\$' | tail -n +3 | while read -r d; do
+              flock -n -x \"\$d/.inuse\" true && chmod -R u+w \"\$d\" && rm -rf \"\$d\"; done"
+fi
+envs="RETROGPU=\$HOME/dgk-remote/rgpu-snap/$sha DGK=\$HOME/$deps/dgk"
+[ $glos = 0 ] || envs="$envs GLOS=\$HOME/$deps/glos"
+for w in "${withs[@]}"; do
+    wn=${w%%=*} wp=${w#*=}
+    rsync -a --delete "$(cd "$wp" && pwd -P)/" "$host:$deps/with/$wn/"
+    envs="$envs $wn=\$HOME/$deps/with/$wn"
+done
+# (Added to and updated, never deleted from: these paths there are shared with GLOS's and RetroGPU's runners, whose
+# jobs may be using what this home doesn't have.)
+( cd "$HOME" && rsync -aR --exclude __pycache__ --exclude '/.cache/mga-glide/glos/bin-*' \
+      --exclude /.cache/mga-glide/glos/trace "${present[@]}" "$host:" )
+
+# There: one run at a time (a lock), detached; its log and its exit in the game's out/remote/.
+cmd=$(printf '%q ' "$@")
+ssh_ "bash -s" <<EOF
+set -e
+mkdir -p "\$HOME/.cache/mga-glide/86box-remote-$name/bin" "\$HOME/dgk-remote/$name/out/remote"
+ln -sfn ../../86box/bin/86Box-$key "\$HOME/.cache/mga-glide/86box-remote-$name/bin/86Box"
+ln -sfn ../86box/roms "\$HOME/.cache/mga-glide/86box-remote-$name/roms"
+cd "\$HOME/dgk-remote/$name"
+rm -f out/remote/done out/remote/log
+cat > out/remote/run.sh <<'RUN'
+cd "\$HOME/dgk-remote/$name"
+exec 9<"\$HOME/dgk-remote/rgpu-snap/$sha/.inuse"; flock -s 9      # (the snapshot held while this run lasts)
+flock -n "\$HOME/dgk-remote/.lock" true ||
+    echo "remote: queued: another remote run holds \$HOME/dgk-remote/.lock" > out/remote/log
+flock "\$HOME/dgk-remote/.lock" env $envs BOX86_DIR=\$HOME/.cache/mga-glide/86box-remote-$name \
+    MGA_NICE=10 LOOPA_MAX_VMS=8 LOOPA_MIN_FREE_MB=8192 LOOPA_OOM_FIRST=1 MGA_EXTRA_DIR=\$HOME \
+    nice -n 10 $cmd >> out/remote/log 2>&1
+echo \$? > out/remote/done
+RUN
+setsid nohup bash out/remote/run.sh > /dev/null 2>&1 < /dev/null &
+EOF
+echo "remote: running there: $cmd(log: ~/dgk-remote/$name/out/remote/log on $host)"
+
+# Waited on (a dropped connection is asked again), then its out/ brought back.
+said_queue=0
+until ssh_ "test -f dgk-remote/$name/out/remote/done" 2>/dev/null; do
+    if [ $said_queue = 0 ] && ssh_ "grep -q '^remote: queued' dgk-remote/$name/out/remote/log" 2>/dev/null; then
+        echo "remote: queued behind another remote run on $host"
+        said_queue=1
+    fi
+    sleep 30
+done
+rc=$(ssh_ "cat dgk-remote/$name/out/remote/done")
+dest=$game/out/remote-${host#*@}-$(date +%Y%m%d-%H%M%S)
+mkdir -p "$dest"
+rsync -a "$host:dgk-remote/$name/out/" "$dest/"
+echo "remote: done in $(( ($(date +%s) - t0) / 60 )) min, exit $rc; out/ in ${dest#$game/}/ (log: remote/log)"
+tail -5 "$dest/remote/log" 2>/dev/null | sed 's/^/  /'
+exit "$rc"
