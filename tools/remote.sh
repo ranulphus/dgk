@@ -25,8 +25,9 @@
 # LOOPA_OOM_FIRST 1: the owner's of 2026-11-17), its own emulator directory (BOX86_DIR: a run there never relinks
 # anyone's), MGA_EXTRA_DIR its home (the dev container sees all of it). COMMAND runs in the shell, as here: a game's
 # make and scripts call RetroGPU's tools/dev themselves.
-# Back: the game's out/ into out/remote-<host>-<date>/ here; the exit is COMMAND's. Docker only there, nothing on
-# devserver's own system; clear of its G200eR2 and GPU jobs (GLOS and DOS-GL, 2026-12-22).
+# Back: the game's out/ into out/remote-<host>-<date>/ here; the exit is COMMAND's. (devserver's own gcc is 11.4, not
+# this PC's 13.3: tests that compare exact results of the host's compiler belong here or in the dev container.)
+# Docker only there, nothing on devserver's own system; clear of its G200eR2 and GPU jobs (GLOS and DOS-GL, 2026-12-22).
 #
 # Options: --host USER@HOST (REMOTE_HOST; retro@devserver), --rgpu DIR, --glos-build, --with NAME=PATH, --no-glos.
 set -euo pipefail
@@ -123,9 +124,14 @@ for w in "${withs[@]}"; do
     envs="$envs $wn=\$HOME/$deps/with/$wn"
 done
 # (Added to and updated, never deleted from: these paths there are shared with GLOS's and RetroGPU's runners, whose
-# jobs may be using what this home doesn't have.)
-( cd "$HOME" && rsync -aR --exclude __pycache__ --exclude '/.cache/mga-glide/glos/bin-*' \
-      --exclude /.cache/mga-glide/glos/trace "${present[@]}" "$host:" )
+# jobs may be using what this home doesn't have. Lock files never sent: one renamed over another's held lock would
+# split it. The keyed emulator never replaced: its key is its build. As RetroGPU's regress-remote.sh, 096fcfb.)
+shared=()
+for p in "${present[@]}"; do [ "$p" = "$box" ] || shared+=("$p"); done
+( cd "$HOME" && rsync -aR --no-implied-dirs --exclude __pycache__ --exclude '*.lock' \
+      --exclude '/.cache/mga-glide/glos/bin-*' --exclude /.cache/mga-glide/glos/trace \
+      "${shared[@]}" "$host:" )
+( cd "$HOME" && rsync -aR --no-implied-dirs --ignore-existing "$box" "$host:" )
 
 # There: one run at a time (a lock), detached; its log and its exit in the game's out/remote/.
 cmd=$(printf '%q ' "$@")
