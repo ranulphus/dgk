@@ -30,6 +30,8 @@
 # Docker only there, nothing on devserver's own system; clear of its G200eR2 and GPU jobs (GLOS and DOS-GL, 2026-12-22).
 #
 # Options: --host USER@HOST (REMOTE_HOST; retro@devserver), --rgpu DIR, --glos-build, --with NAME=PATH, --no-glos.
+# Limits: REMOTE_SSH_TIMEOUT (120 s an ssh), REMOTE_IO_TIMEOUT (600 s of a transfer silent), REMOTE_LOST_MIN (30 min
+# unreachable while it runs, then given up).
 set -euo pipefail
 
 host=${REMOTE_HOST:-retro@devserver}
@@ -77,16 +79,25 @@ present=()
 for p in "${paths[@]}"; do [ -n "$p" ] && [ -e "$HOME/$p" ] && present+=("$p"); done
 
 tree() {  # SRC DEST: a checkout's files as git sees them (its .gitignore followed; what it ignores kept there)
-    rsync -a --delete --filter=':- .gitignore' --exclude=/.git "$1/" "$host:$2/"   # (.git: a worktree's is a file)
+    rs -a --delete --filter=':- .gitignore' --exclude=/.git "$1/" "$host:$2/"   # (.git: a worktree's is a file)
 }
 t0=$(date +%s)
 changes=$([ -z "$(git -C "$game" status --porcelain)" ] || echo ', with changes')
 glos_at=$([ $glos = 1 ] && echo ", GLOS $(git -C "$glosdir" log -1 --format=%h)" || true)
 echo "remote: $name ($(git -C "$game" log -1 --format=%h)$changes), dgk $(git -C "$dgk" log -1 --format=%h)," \
      "RetroGPU $sha$glos_at to $host"
-ssh_() { ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=30 "$host" "$@"; }
-ssh_ "mkdir -p dgk-remote && flock -n dgk-remote/$name.busy true" ||
-    { echo "remote: busy: another run of this checkout ($name) is going on $host" >&2; exit 1; }
+# (Every short ssh bounded: a machine short of memory can take the connection and never send sshd's banner, which
+# ConnectTimeout doesn't cover (FifthWheel, 2026-12-24). The long transfers have rsync's I/O timeout instead.)
+ssh_() { timeout "${REMOTE_SSH_TIMEOUT:-120}" ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=30 \
+             -o ServerAliveCountMax=4 "$host" "$@"; }
+rs() { rsync --timeout="${REMOTE_IO_TIMEOUT:-600}" "$@"; }
+st=0
+ssh_ "mkdir -p dgk-remote && flock -n dgk-remote/$name.busy true" || st=$?
+case $st in
+    0) ;;
+    1) echo "remote: busy: another run of this checkout ($name) is going on $host" >&2; exit 1;;
+    *) echo "remote: $host not answering (ssh: $st); nothing sent" >&2; exit 1;;
+esac
 deps=dgk-remote/deps-$name                          # (each game its own dgk and GLOS there: one game's sync never
                                                 #  changes them under another's run; the lock is the run's only)
 ssh_ "mkdir -p dgk-remote/$name $deps/dgk $deps/glos $deps/with dgk-remote/rgpu-snap
@@ -96,17 +107,19 @@ ssh_ "mkdir -p dgk-remote/$name $deps/dgk $deps/glos $deps/with dgk-remote/rgpu-
           { git -C dgk-remote/$name init -q && git -C dgk-remote/$name remote add origin \$HOME/dgk-remote/$name.git; }"
 # The game's copy a checkout of its HEAD (RetroGPU's tools/dev mounts a caller's repository by git; the games' build
 # IDs are git describe's), its uncommitted changes laid on top (so the ID says -dirty, as here).
-git -C "$game" push -q --force "$host:dgk-remote/$name.git" "HEAD:refs/heads/remote"
+GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=4" \
+    timeout "${REMOTE_SSH_TIMEOUT:-120}" git -C "$game" push -q --force "$host:dgk-remote/$name.git" \
+    "HEAD:refs/heads/remote"
 ssh_ "git -C dgk-remote/$name fetch -q origin remote && git -C dgk-remote/$name checkout -q -f --detach FETCH_HEAD"
 tree "$game" "dgk-remote/$name"
 tree "$dgk" "$deps/dgk"
 if [ $glos = 1 ]; then
     tree "$glosdir" "$deps/glos"
-    [ $glos_build = 0 ] || rsync -a --delete "$glosdir/build/" "$host:$deps/glos/build/"
+    [ $glos_build = 0 ] || rs -a --delete "$glosdir/build/" "$host:$deps/glos/build/"
 fi
 if ! ssh_ "test -e dgk-remote/rgpu-snap/$sha/.ready"; then
     echo "remote: RetroGPU $sha ($(du -sh "$rgpu" | cut -f1)) sent once"
-    rsync -a --chmod=Du+w,Fu+w "$rgpu/" "$host:dgk-remote/rgpu-snap/$sha.part/"
+    rs -a --chmod=Du+w,Fu+w "$rgpu/" "$host:dgk-remote/rgpu-snap/$sha.part/"
     ssh_ "mv dgk-remote/rgpu-snap/$sha.part dgk-remote/rgpu-snap/$sha && chmod -R a-w dgk-remote/rgpu-snap/$sha"
 fi
 # (Read-only there as here: a build that writes into RetroGPU fails in both. Kept: the one sent, one more, any used in
@@ -120,7 +133,7 @@ envs="RETROGPU=\$HOME/dgk-remote/rgpu-snap/$sha DGK=\$HOME/$deps/dgk"
 [ $glos = 0 ] || envs="$envs GLOS=\$HOME/$deps/glos"
 for w in "${withs[@]}"; do
     wn=${w%%=*} wp=${w#*=}
-    rsync -a --delete "$(cd "$wp" && pwd -P)/" "$host:$deps/with/$wn/"
+    rs -a --delete "$(cd "$wp" && pwd -P)/" "$host:$deps/with/$wn/"
     envs="$envs $wn=\$HOME/$deps/with/$wn"
 done
 # (Added to and updated, never deleted from: these paths there are shared with GLOS's and RetroGPU's runners, whose
@@ -128,10 +141,10 @@ done
 # split it. The keyed emulator never replaced: its key is its build. As RetroGPU's regress-remote.sh, 096fcfb.)
 shared=()
 for p in "${present[@]}"; do [ "$p" = "$box" ] || shared+=("$p"); done
-( cd "$HOME" && rsync -aR --no-implied-dirs --exclude __pycache__ --exclude '*.lock' \
+( cd "$HOME" && rs -aR --no-implied-dirs --exclude __pycache__ --exclude '*.lock' \
       --exclude '/.cache/mga-glide/glos/bin-*' --exclude /.cache/mga-glide/glos/trace \
       "${shared[@]}" "$host:" )
-( cd "$HOME" && rsync -aR --no-implied-dirs --ignore-existing "$box" "$host:" )
+( cd "$HOME" && rs -aR --no-implied-dirs --ignore-existing "$box" "$host:" )
 
 # There: one run at a time (a lock), detached; its log and its exit in the game's out/remote/.
 cmd=$(printf '%q ' "$@")
@@ -162,7 +175,7 @@ echo "remote: running there: $cmd(log: ~/dgk-remote/$name/out/remote/log on $hos
 
 # Waited on (a dropped connection is asked again), then its out/ brought back.
 # (A run gone without its result, killed or the machine restarted, is said, twice seen 30 s apart, not waited on.)
-said_queue=0 gone=0 rc=
+said_queue=0 gone=0 rc= lost=0
 o=dgk-remote/$name/out/remote
 while :; do
     st=$(ssh_ "if [ -f $o/done ]; then echo done
@@ -176,11 +189,19 @@ while :; do
               [ $gone -lt 2 ] || { echo "remote: the run there ended without a result" >&2; rc=1; break; };;
     esac
     [ "$st" = gone ] || gone=0
+    if [ "$st" = unreachable ]; then
+        lost=$((lost + 1))
+        [ $((lost * 30)) -lt $(( ${REMOTE_LOST_MIN:-30} * 60 )) ] ||
+            { echo "remote: lost contact with $host for ${REMOTE_LOST_MIN:-30} min; its run may go on there" >&2
+              rc=1; break; }
+    else
+        lost=0
+    fi
     sleep 30
 done
 dest=$game/out/remote-${host#*@}-$(date +%Y%m%d-%H%M%S)
 mkdir -p "$dest"
-rsync -a "$host:dgk-remote/$name/out/" "$dest/"
+rs -a "$host:dgk-remote/$name/out/" "$dest/"
 echo "remote: done in $(( ($(date +%s) - t0) / 60 )) min, exit $rc; out/ in ${dest#$game/}/ (log: remote/log)"
 tail -5 "$dest/remote/log" 2>/dev/null | sed 's/^/  /'
 exit "$rc"
