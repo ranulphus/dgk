@@ -98,6 +98,9 @@ case $st in
     1) echo "remote: busy: another run of this checkout ($name) is going on $host" >&2; exit 1;;
     *) echo "remote: $host not answering (ssh: $st); nothing sent" >&2; exit 1;;
 esac
+# (A step that stops answering below ends the script by set -e: say so, not silently. 124 is timeout's.)
+trap 'e=$?; if [ $e = 124 ]; then echo "remote: $host stopped answering (line $LINENO)" >&2
+              else echo "remote: a step failed (exit $e, line $LINENO)" >&2; fi' ERR
 deps=dgk-remote/deps-$name                          # (each game its own dgk and GLOS there: one game's sync never
                                                 #  changes them under another's run; the lock is the run's only)
 ssh_ "mkdir -p dgk-remote/$name $deps/dgk $deps/glos $deps/with dgk-remote/rgpu-snap
@@ -117,18 +120,25 @@ if [ $glos = 1 ]; then
     tree "$glosdir" "$deps/glos"
     [ $glos_build = 0 ] || rs -a --delete "$glosdir/build/" "$host:$deps/glos/build/"
 fi
-if ! ssh_ "test -e dgk-remote/rgpu-snap/$sha/.ready"; then
+st=0
+ssh_ "test -e dgk-remote/rgpu-snap/$sha/.ready" || st=$?
+[ $st -le 1 ] || { echo "remote: $host stopped answering (ssh: $st)" >&2; exit 1; }
+if [ $st = 1 ]; then
     echo "remote: RetroGPU $sha ($(du -sh "$rgpu" | cut -f1)) sent once"
     rs -a --chmod=Du+w,Fu+w "$rgpu/" "$host:dgk-remote/rgpu-snap/$sha.part/"
     ssh_ "mv dgk-remote/rgpu-snap/$sha.part dgk-remote/rgpu-snap/$sha && chmod -R a-w dgk-remote/rgpu-snap/$sha"
 fi
 # (Read-only there as here: a build that writes into RetroGPU fails in both. Kept: the one sent, one more, any used in
-# the last 3 hours (its .used, touched by each run) and any a run holds (its .inuse); the rest pruned.)
+# the last 3 hours (its .used, touched by each run) and any a run holds (its .inuse); the rest pruned. Each is first
+# renamed out of use under its lock (.del-*, which ls doesn't list), so a prune killed mid-way (a stalling machine,
+# the 120 s limit) never leaves a half-deleted snapshot with its .ready; the next prune finishes what's left.)
 ssh_ "cd dgk-remote/rgpu-snap && touch $sha.used &&
+      for x in .del-*; do [ -e \"\$x\" ] || continue; chmod -R u+w \"\$x\" 2>/dev/null; rm -rf \"\$x\"; done
       ls -1t | grep -v -e '\\.part\$' -e '\\.used\$' | grep -vx $sha | tail -n +2 | while read -r d; do
           [ -n \"\$(find \"\$d.used\" -mmin -180 2>/dev/null)\" ] && continue
-          flock -n -x \"\$d/.inuse\" true || continue
-          chmod -R u+w \"\$d\" && rm -rf \"\$d\" \"\$d.used\"; done"
+          flock -n -x \"\$d/.inuse\" mv \"\$d\" \".del-\$d\" || continue
+          rm -f \"\$d.used\"; chmod -R u+w \".del-\$d\"; rm -rf \".del-\$d\"; done; true" ||
+    echo "remote: (the old snapshots' prune there didn't finish; the next run's finishes it)" >&2
 envs="RETROGPU=\$HOME/dgk-remote/rgpu-snap/$sha DGK=\$HOME/$deps/dgk"
 [ $glos = 0 ] || envs="$envs GLOS=\$HOME/$deps/glos"
 for w in "${withs[@]}"; do
@@ -175,7 +185,7 @@ echo "remote: running there: $cmd(log: ~/dgk-remote/$name/out/remote/log on $hos
 
 # Waited on (a dropped connection is asked again), then its out/ brought back.
 # (A run gone without its result, killed or the machine restarted, is said, twice seen 30 s apart, not waited on.)
-said_queue=0 gone=0 rc= lost=0
+said_queue=0 gone=0 rc= lost_t=
 o=dgk-remote/$name/out/remote
 while :; do
     st=$(ssh_ "if [ -f $o/done ]; then echo done
@@ -183,25 +193,26 @@ while :; do
                    grep -q '^remote: queued' $o/log 2>/dev/null && echo queued || echo running
                else echo gone; fi" 2>/dev/null || echo unreachable)
     case $st in
-        done) rc=$(ssh_ "cat $o/done"); break;;
+        done) if rc=$(ssh_ "cat $o/done"); then break; fi; st=unreachable;;
         queued) [ $said_queue = 1 ] || { echo "remote: queued behind another remote run on $host"; said_queue=1; };;
         gone) gone=$((gone + 1))
               [ $gone -lt 2 ] || { echo "remote: the run there ended without a result" >&2; rc=1; break; };;
     esac
     [ "$st" = gone ] || gone=0
-    if [ "$st" = unreachable ]; then
-        lost=$((lost + 1))
-        [ $((lost * 30)) -lt $(( ${REMOTE_LOST_MIN:-30} * 60 )) ] ||
+    if [ "$st" = unreachable ]; then           # (by the clock: an unreachable poll is the ssh's limit, not 30 s)
+        [ -n "$lost_t" ] || lost_t=$(date +%s)
+        [ $(( $(date +%s) - lost_t )) -lt $(( ${REMOTE_LOST_MIN:-30} * 60 )) ] ||
             { echo "remote: lost contact with $host for ${REMOTE_LOST_MIN:-30} min; its run may go on there" >&2
               rc=1; break; }
     else
-        lost=0
+        lost_t=
     fi
     sleep 30
 done
 dest=$game/out/remote-${host#*@}-$(date +%Y%m%d-%H%M%S)
 mkdir -p "$dest"
-rs -a "$host:dgk-remote/$name/out/" "$dest/"
+rs -a "$host:dgk-remote/$name/out/" "$dest/" ||
+    { e=$?; echo "remote: the run ended (exit $rc), but out/ wasn't brought back (rsync $e)" >&2; exit "$rc"; }
 echo "remote: done in $(( ($(date +%s) - t0) / 60 )) min, exit $rc; out/ in ${dest#$game/}/ (log: remote/log)"
 tail -5 "$dest/remote/log" 2>/dev/null | sed 's/^/  /'
 exit "$rc"
